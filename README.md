@@ -119,3 +119,7 @@ swell app push           # deploy to the store
 
 
 **Where things are:** `functions/` (route functions, event and cron entry points, shared code in `functions/lib/`), `components/` (the Connection and Overview sections of the app's Settings, and the product tab components), `models/` (app collections), `content/` (the product view), `settings/`, `notifications/`, `test/unit/`, `assets/` (icon and screenshots).
+
+## License
+
+MIT. See [LICENSE](LICENSE). Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).

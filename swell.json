@@ -4,6 +4,7 @@
   "type": "integration",
   "version": "1.0.0",
   "description": "List your products in Google Shopping and free listings",
+  "repository_url": "https://github.com/swellstores/google-merchant-center-app",
   "support_email": "support@swell.is",
   "permissions": [
     "write_products",
