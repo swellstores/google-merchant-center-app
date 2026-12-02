@@ -1,62 +1,48 @@
 import type { ComponentProps } from '@swell/apps-sdk/components';
 import { APP_ID } from './lib/api';
-import { choose, needHint, needNote, needRows, type NeedNote, type NeedRow } from './lib/google-needs';
+import { choose, needHint, needNote, needRows, type NeedRow } from './lib/google-needs';
 import type { AttributeOptions, OptionAttribute } from '../functions/lib/mapping/attributes';
-import { Root, Stack } from './lib/ui';
+import { Muted, Root, Stack } from './lib/ui';
 
-export const config = { description: 'The variant options that hold the attributes Google reads for each variant' };
-
-const CSS = `
-.gmc-needs-row { display: flex; flex-direction: column; gap: 4px; }
-.gmc-needs-label { font-weight: 600; color: var(--muted); }
-.gmc-needs-warn { color: var(--warn); font-size: 13px; }
-.gmc-needs-bad { color: var(--bad); font-size: 13px; }
-`;
-
-const NOTE_CLASS: Record<NeedNote['tone'], string> = { warn: 'gmc-needs-warn', bad: 'gmc-needs-bad', muted: 'gmc-muted' };
+export const config = { description: 'The variant options that hold the attributes Google reads for each variant', ui: true };
 
 function NeedField(props: { row: NeedRow; readonly: boolean; onChoose: (optionId: string | null) => void }) {
   const { row } = props;
-  const selectId = `gmc-needs-${row.attribute}`;
-  const noteId = `${selectId}-note`;
+  if (row.kind !== 'option') {
+    return (
+      <Stack gap={4}>
+        <swell-text type="strong">{row.label}</swell-text>
+        <Muted>{needHint(row)}</Muted>
+      </Stack>
+    );
+  }
   const note = needNote(row);
   return (
-    <div class="gmc-needs-row">
-      {row.kind === 'option' ? (
-        <>
-          <label class="gmc-needs-label" for={selectId}>
-            {row.label}
-          </label>
-          <select
-            id={selectId}
-            class="gmc-input"
-            value={row.chosen ?? ''}
-            disabled={props.readonly}
-            aria-invalid={row.missing}
-            aria-describedby={note ? noteId : undefined}
-            onChange={(e) => props.onChoose((e.currentTarget as HTMLSelectElement).value || null)}
-          >
-            <option value="">Not sent</option>
-            {row.missing && row.chosen && <option value={row.chosen}>Removed option</option>}
-            {row.options.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.name}
-              </option>
-            ))}
-          </select>
-          {note && (
-            <span id={noteId} class={NOTE_CLASS[note.tone]}>
-              {note.text}
-            </span>
-          )}
-        </>
-      ) : (
-        <>
-          <span class="gmc-needs-label">{row.label}</span>
-          <span class="gmc-muted">{needHint(row)}</span>
-        </>
+    <Stack gap={4}>
+      <swell-select
+        label={row.label}
+        value={row.chosen ?? ''}
+        disabled={props.readonly}
+        invalid={note?.tone === 'bad'}
+        error={note?.tone === 'bad' ? note.text : undefined}
+        hint={note?.tone === 'muted' ? note.text : undefined}
+        onchange={(e) => props.onChoose(e.target.value || null)}
+      >
+        <swell-select-option value="">Not sent</swell-select-option>
+        {row.missing && row.chosen && <swell-select-option value={row.chosen}>Removed option</swell-select-option>}
+        {row.options.map((option) => (
+          <swell-select-option key={option.id} value={option.id}>
+            {option.name}
+          </swell-select-option>
+        ))}
+      </swell-select>
+      {/* The kit's fields have no warning state */}
+      {note?.tone === 'warn' && (
+        <swell-status type="warning" appearance="plain" size="small">
+          {note.text}
+        </swell-status>
       )}
-    </div>
+    </Stack>
   );
 }
 
@@ -67,9 +53,8 @@ export default function GoogleNeeds(props: ComponentProps) {
 
   return (
     <Root>
-      <style>{CSS}</style>
       {rows.length === 0 ? (
-        <span class="gmc-muted">This product has no variant options.</span>
+        <Muted>This product has no variant options.</Muted>
       ) : (
         <Stack gap={12}>
           {rows.map((row) => (

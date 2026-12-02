@@ -293,7 +293,13 @@ export async function deliver(env: DeliveryEnv, units: WorkUnit[], read?: Map<st
       const status = settled.status ? statusFields(settled.status, env.ctx.now(), marker) : { needs_attributes: marker };
       const { $set: statusSet, ...statusPlain } = status as { $set?: Record<string, unknown> };
       const app = { ...fields, ...statusPlain, $set: { input_ids, ...statusSet } };
-      env.outbox.add({ method: 'put', url: `/products/${plan.product.id}`, data: { $app: { [env.ctx.appId]: app } } });
+      // A product skipped before for the same reason, with nothing of it in Google, stays as it is: a catalog sync
+      // then leaves the products it does not send untouched, and their "updated" date with them
+      const skippedAgain =
+        fields.sync_state === 'skipped' && stored?.sync_state === 'skipped' && stored.sync_reason === fields.sync_reason &&
+        !fields.sync_error && !stored.sync_error && !input_ids.length && !stored.input_ids?.length &&
+        stored.status_hash === settled.status?.hash && Boolean(stored.needs_attributes) === marker;
+      if (!skippedAgain) env.outbox.add({ method: 'put', url: `/products/${plan.product.id}`, data: { $app: { [env.ctx.appId]: app } } });
     }
   }
   // A part was rate limited or failed on Google's side: the courier settles what it has and backs off.

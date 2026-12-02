@@ -2,26 +2,21 @@ import type { ComponentProps } from '@swell/apps-sdk/components';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { callRoute } from './lib/api';
 import { dashboardModel, POLL_MS, type DashboardView } from './lib/dashboard';
-import { Button, Card, ExternalLink, Modal, Notice, Pill, Progress, Root, Stack, Stat } from './lib/ui';
+import { badge, status } from './lib/tone';
+import { click, ExternalLink, Muted, Progress, Root, Stack, Stat } from './lib/ui';
 
-export const config = { description: 'Sync progress and product statuses in Google Merchant Center' };
+export const config = { description: 'Sync progress and product statuses in Google Merchant Center', ui: true };
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-type Op = 'sync_all' | 'refresh_statuses';
 
 export default function SyncDashboard(props: ComponentProps) {
   const [view, setView] = useState<DashboardView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<Op | null>(null);
-  const [confirming, setConfirming] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const fetchRef = useRef(props.fetch);
   fetchRef.current = props.fetch;
-  const mounted = useRef(true);
 
   useEffect(() => {
-    mounted.current = true;
     let alive = true;
     let timer: ReturnType<typeof setInterval> | undefined;
 
@@ -50,46 +45,25 @@ export default function SyncDashboard(props: ComponentProps) {
     document.addEventListener('visibilitychange', sync);
     return () => {
       alive = false;
-      mounted.current = false;
       stop();
       document.removeEventListener('visibilitychange', sync);
     };
   }, []);
 
-  function run(op: Op) {
-    setBusy(op);
-    setError(null);
-    callRoute<DashboardView>(props.fetch, 'sync', { op })
-      .then((next) => {
-        if (!mounted.current) return;
-        setView(next);
-        setNow(Date.now());
-      })
-      .catch((e) => mounted.current && setError(messageOf(e)))
-      .finally(() => mounted.current && setBusy(null));
-  }
-
-  function confirmSyncAll() {
-    setConfirming(false);
-    run('sync_all');
-  }
-
   if (!view) {
     return (
       <Root>
         {error ? (
-          <Notice tone="bad">{error}</Notice>
+          <>
+            <swell-status type="danger">{error}</swell-status>
+            <div>
+              <swell-button variant="secondary" {...click(() => location.reload())}>
+                Reload
+              </swell-button>
+            </div>
+          </>
         ) : (
-          <span class="gmc-muted" role="status">
-            Loading…
-          </span>
-        )}
-        {error && (
-          <div class="gmc-actions">
-            <Button kind="secondary" onClick={() => location.reload()}>
-              Reload
-            </Button>
-          </div>
+          <Muted role="status">Loading…</Muted>
         )}
       </Root>
     );
@@ -99,86 +73,71 @@ export default function SyncDashboard(props: ComponentProps) {
 
   return (
     <Root>
-      {model.banner && <Notice tone={model.banner.tone}>{model.banner.text}</Notice>}
-      {error && <Notice tone="bad">{error}</Notice>}
+      {model.banner && <swell-status {...status(model.banner.tone)}>{model.banner.text}</swell-status>}
+      {error && <swell-status type="danger">{error}</swell-status>}
+      {model.stopped.map((text) => (
+        <swell-status key={text} type="warning">
+          {text}
+        </swell-status>
+      ))}
 
       {model.account && (
-        <div style={{ background: 'var(--warn-bg)', borderLeft: '4px solid var(--warn)', borderRadius: 8, padding: 16 }}>
+        <swell-card>
           <Stack gap={12}>
-            <Stack gap={4}>
-              <h3 class="gmc-title">{model.account.title}</h3>
-              <span>{model.account.lead}</span>
-            </Stack>
+            <swell-text type="subheading">{model.account.title}</swell-text>
+            <swell-status type="warning">{model.account.lead}</swell-status>
             <Stack as="ul" gap={12}>
               {model.account.rows.map((row, i) => (
                 <li key={i}>
                   <Stack gap={4}>
-                    <strong>{row.title}</strong>
-                    {row.meta && <div class="gmc-muted">{row.meta}</div>}
-                    {row.action && <div>{row.action}</div>}
-                    {row.documentation && <ExternalLink href={row.documentation}>How to fix</ExternalLink>}
+                    <swell-text type="strong">{row.title}</swell-text>
+                    {row.meta && <Muted>{row.meta}</Muted>}
+                    {row.action && <swell-text>{row.action}</swell-text>}
+                    {row.documentation && <ExternalLink href={row.documentation}>Google help</ExternalLink>}
                   </Stack>
                 </li>
               ))}
             </Stack>
             {model.account.merchantUrl && <ExternalLink href={model.account.merchantUrl}>Open Merchant Center</ExternalLink>}
           </Stack>
-        </div>
+        </swell-card>
       )}
 
-      <Card>
-        <div class="gmc-stats">
-          {model.stats.map((stat) => (
-            <Stat key={stat.key} label={stat.label} value={stat.value} tone={stat.tone} />
+      <swell-card>
+        <Stack gap={12}>
+          <div class="gmc-stats">
+            {model.stats.map((stat) => (
+              <Stat key={stat.key} label={stat.label} value={stat.value} tone={stat.tone} />
+            ))}
+          </div>
+          {model.refreshedText && <Muted>{model.refreshedText}</Muted>}
+          {model.queueText && <Muted>{model.queueText}</Muted>}
+          {model.progress.map((line) => (
+            <Progress key={line.label} {...line} />
           ))}
-        </div>
-        {model.refreshedText && <span class="gmc-muted">{model.refreshedText}</span>}
-        {model.queueText && <span class="gmc-muted">{model.queueText}</span>}
-        {model.progress.map((line) => (
-          <Progress key={line.label} {...line} />
-        ))}
-        <div class="gmc-actions">
-          <Button disabled={!model.canSyncAll || busy !== null} onClick={() => setConfirming(true)}>
-            {busy === 'sync_all' ? 'Starting…' : 'Sync all'}
-          </Button>
-          <Button kind="secondary" disabled={!model.canRefresh || busy !== null} onClick={() => run('refresh_statuses')}>
-            {busy === 'refresh_statuses' ? 'Starting…' : 'Refresh statuses'}
-          </Button>
-        </div>
-      </Card>
+        </Stack>
+      </swell-card>
 
       {model.issues.length > 0 && (
-        <Card>
+        <swell-card>
           <Stack gap={12}>
-            <h3 class="gmc-title">Top issues</h3>
+            <swell-text type="subheading">Top issues</swell-text>
             <Stack as="ul" gap={16} divided>
               {model.issues.map((issue) => (
                 <li key={issue.key}>
                   <Stack gap={4}>
-                    <div class="gmc-actions">
-                      <Pill tone={issue.severity.tone}>{issue.severity.label}</Pill>
-                      <strong>{issue.description}</strong>
+                    <div class="gmc-row">
+                      <swell-badge {...badge(issue.severity.tone)}>{issue.severity.label}</swell-badge>
+                      <swell-text type="strong">{issue.description}</swell-text>
                     </div>
-                    <div class="gmc-muted">{issue.sampleText}</div>
+                    <Muted>{issue.sampleText}</Muted>
                     {issue.documentation && <ExternalLink href={issue.documentation}>Google help</ExternalLink>}
                   </Stack>
                 </li>
               ))}
             </Stack>
           </Stack>
-        </Card>
-      )}
-
-      {confirming && (
-        <Modal title="Sync all products?" onClose={() => setConfirming(false)}>
-          <span>Every product is sent to Google again. Use it after changes made outside Swell or when Google lost products.</span>
-          <div class="gmc-actions end">
-            <Button kind="secondary" onClick={() => setConfirming(false)}>
-              Cancel
-            </Button>
-            <Button onClick={confirmSyncAll}>Sync all</Button>
-          </div>
-        </Modal>
+        </swell-card>
       )}
     </Root>
   );

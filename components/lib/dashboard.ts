@@ -26,8 +26,9 @@ export interface IssueTally {
 export interface DashboardView {
   connection: { status: 'disconnected' | 'connected' | 'broken'; merchant_id: string | null; last_error: string | null };
   summary: { counters: StatusCounters; top_issues: IssueTally[]; date_refreshed: string } | null;
-  refresh: { status: 'running' | 'done'; checked: number; date_started: string; date_finished: string | null } | null;
-  full_sync: { status: 'running' | 'done'; done: number; total: number; date_started: string; date_finished: string | null } | null;
+  /** `error`: why the last run stopped before the end */
+  refresh: { status: 'running' | 'done'; checked: number; date_started: string; date_finished: string | null; error: string | null } | null;
+  full_sync: { status: 'running' | 'done'; done: number; total: number; date_started: string; date_finished: string | null; error: string | null } | null;
   queue: number;
   paused_until: string | null;
   last_error: string | null;
@@ -52,6 +53,8 @@ export interface DashboardModel {
   progress: { label: string; done: number; total: number | null }[];
   /** The courier's backlog is a count, not progress */
   queueText: string | null;
+  /** Runs that stopped before the end, with how to run them again */
+  stopped: string[];
   issues: { key: string; code: string; description: string; documentation?: string; severity: { tone: Tone; label: string }; sampleText: string }[];
   refreshedText: string | null;
   /** The warning card: why Google holds the products */
@@ -61,8 +64,6 @@ export interface DashboardModel {
     rows: { title: string; meta: string; action: string | null; documentation: string | null }[];
     merchantUrl: string | null;
   } | null;
-  canSyncAll: boolean;
-  canRefresh: boolean;
 }
 
 const STATS: { key: keyof StatusCounters; label: string; tone: Tone }[] = [
@@ -127,15 +128,19 @@ function bannerOf(view: DashboardView): DashboardModel['banner'] {
 
 export function dashboardModel(view: DashboardView, now: number): DashboardModel {
   const counters = view.summary?.counters;
-  const connected = view.connection.status === 'connected';
   const progress: DashboardModel['progress'] = [];
-  if (view.full_sync?.status === 'running') progress.push({ label: 'Sending the catalog', done: view.full_sync.done, total: view.full_sync.total });
+  // The run only queues the products; the queue line counts them out to Google.
+  if (view.full_sync?.status === 'running') progress.push({ label: 'Preparing the catalog', done: view.full_sync.done, total: view.full_sync.total });
   if (view.refresh?.status === 'running') progress.push({ label: 'Checking statuses', done: view.refresh.checked, total: null });
   return {
     banner: bannerOf(view),
     stats: STATS.map((stat) => ({ ...stat, value: counters ? counters[stat.key] : null })),
     progress,
     queueText: view.queue > 0 ? `${count(view.queue, 'product')} waiting to send` : null,
+    stopped: [
+      ...(view.full_sync?.status === 'done' && view.full_sync.error ? [`Catalog sync stopped: ${view.full_sync.error}. Run Sync all again from the app's actions.`] : []),
+      ...(view.refresh?.status === 'done' && view.refresh.error ? [`Status check stopped: ${view.refresh.error}. Run Refresh statuses again from the app's actions.`] : []),
+    ],
     issues: (view.summary?.top_issues ?? []).map(({ code, attribute, description, documentation, severity, products, samples }) => ({
       key: issueKey({ code, attribute }),
       code,
@@ -146,7 +151,5 @@ export function dashboardModel(view: DashboardView, now: number): DashboardModel
     })),
     refreshedText: view.summary ? `Statuses checked ${ago(Date.parse(view.summary.date_refreshed), now)}` : 'Statuses are checked within the hour',
     account: accountOf(view),
-    canSyncAll: connected && view.full_sync?.status !== 'running',
-    canRefresh: connected && view.refresh?.status !== 'running',
   };
 }

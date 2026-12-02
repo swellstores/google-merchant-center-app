@@ -8,7 +8,7 @@
       "dom",
       "dom.iterable"
     ],
-    "types": ["@swell/app-types"],
+    "types": ["@swell/app-types", "@swell/swell-ui/preact"],
     "paths": {
       "react": [
         "../node_modules/preact/compat"

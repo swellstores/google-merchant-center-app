@@ -1,7 +1,29 @@
 {
   "$schema": "https://json.swell.store/setting.json",
   "label": "Overview",
+  "position": 2,
   "fields": [
-    { "id": "overview", "type": "component", "component": "SyncDashboard", "label": "Google Merchant Center" }
+    { "id": "overview", "type": "component", "component": "SyncDashboard", "label": "Google Merchant Center" },
+    {
+      "id": "sync_all",
+      "type": "action",
+      "label": "Sync all products",
+      "function": "catalog-sync",
+      "loading_label": "Starting…",
+      "hint": "Sends every product to Google again. Changes you make are sent within a minute without it.",
+      "modal": {
+        "title": "Sync all products?",
+        "description": "Every product is sent to Google again. With a large catalog this takes a while; the overview shows the progress.",
+        "submit_label": "Sync all"
+      }
+    },
+    {
+      "id": "refresh_statuses",
+      "type": "action",
+      "label": "Refresh statuses",
+      "function": "status-refresh",
+      "loading_label": "Starting…",
+      "hint": "Reads every product's status and the account's issues from Google now. This also happens every hour."
+    }
   ]
 }

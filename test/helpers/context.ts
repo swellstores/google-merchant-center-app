@@ -1,4 +1,4 @@
-import type { AppContext, SwellClient } from '../../functions/lib/context';
+import type { AppContext, SwellClient, WorkflowName } from '../../functions/lib/context';
 
 export const APP_ID = 'google_merchant_center';
 export const NOW = Date.UTC(2026, 9, 15, 10, 0, 0);
@@ -17,6 +17,16 @@ const unexpectedFetch = (async (input: RequestInfo | URL) => {
 
 export function testContext(swell: SwellClient, fetchFn: typeof fetch = unexpectedFetch, now = fixedClock()): AppContext {
   return { swell, appId: APP_ID, storeUrl: 'https://test-store.swell.store', fetch: fetchFn, now };
+}
+
+/** The context with `startWorkflow`, which records the workflows a function starts. */
+export function withWorkflows(ctx: AppContext) {
+  const started: { name: WorkflowName; params?: object }[] = [];
+  const startWorkflow = async (name: WorkflowName, params?: object) => {
+    started.push(params === undefined ? { name } : { name, params });
+    return { id: `run-${started.length}` };
+  };
+  return { started, ctx: { ...ctx, startWorkflow } };
 }
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';

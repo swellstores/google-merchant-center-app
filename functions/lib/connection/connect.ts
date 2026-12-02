@@ -149,7 +149,8 @@ async function inGoogle<T>(what: string, call: () => Promise<T>): Promise<T> {
  * account's or country's. Otherwise it only wakes the courier for work that
  * waits. Google comes first (the market's data source, the quota, the old
  * country's data source), then one batch writes it all: a refusal leaves the
- * store as it was.
+ * store as it was. The catalog-sync workflow then takes the new job over; if
+ * it cannot start, the hourly check starts it.
  */
 export async function activate(ctx: AppContext, input: ActivateInput): Promise<StatusView> {
   validateMarket(input);
@@ -196,12 +197,15 @@ export async function activate(ctx: AppContext, input: ActivateInput): Promise<S
     ...(quota ? { quota: { $set: quota } } : {}),
   };
   if (Object.keys(statePatch).length) writes.push(stateWrite(state?.id, statePatch));
-  const wake = restart || queued || job?.status === 'running' ? alarmWrite(alarm, now) : null;
+  const wake = queued ? alarmWrite(alarm, now) : null;
   if (wake) writes.push(wake);
   const results = await swellBatch(ctx.swell, writes);
   // A refused write must fail the route: "connected" with nothing syncing would hide it.
   results.forEach((result, i) => recordOf(result, `the write to ${writes[i].url}`));
   const market = recordOf<Market>(results[marketAt], 'the market');
+  if (restart) {
+    await ctx.startWorkflow?.('catalog-sync').catch((error) => console.warn(`Catalog sync did not start: ${error instanceof Error ? error.message : String(error)}`));
+  }
   return { connection: publicConnection(connection), market, defaults: defaultsOf(ctx) };
 }
 
@@ -251,7 +255,7 @@ export async function disconnect(appCtx: AppContext, removeProducts: boolean): P
     }),
     // The summary stays: the statuses it counts stay on the products.
     ...(state
-      ? [stateWrite(state.id, { full_sync: null, status_refresh: null, orphan_scan: null, running_since: null, backoff: 0, last_error: null, not_before: null })]
+      ? [stateWrite(state.id, { full_sync: null, status_refresh: null, orphan_scan: null, backoff: 0, last_error: null })]
       : []),
     ...(clear ? [clear] : []),
     ...markets.filter((market) => market.data_source).map((market): BatchOp => ({ method: 'put', url: `/markets/${market.id}`, data: { data_source: null } })),

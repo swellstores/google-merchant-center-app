@@ -1,5 +1,4 @@
 import type { AppContext } from '../context';
-import { MAX_ANSWER_BYTES } from './product-status';
 
 export const MAX_VARIANTS = 500;
 
@@ -14,21 +13,6 @@ export interface ProductVariants {
   variants: VariantRow[];
   /** Every unarchived variant of the product, also those beyond the list. */
   total: number;
-}
-
-const bytesOf = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
-
-/** Long names could push 500 rows past the route limit; the rows that do not fit are left out. */
-function fitted(answer: ProductVariants): ProductVariants {
-  if (bytesOf(answer) <= MAX_ANSWER_BYTES) return answer;
-  let room = MAX_ANSWER_BYTES - bytesOf({ ...answer, variants: [] });
-  const kept: VariantRow[] = [];
-  for (const variant of answer.variants) {
-    room -= bytesOf(variant) + 1;
-    if (room < 0) break;
-    kept.push(variant);
-  }
-  return { ...answer, variants: kept };
 }
 
 /**
@@ -48,5 +32,5 @@ export async function productVariants(ctx: AppContext, productId: string): Promi
     .filter((v) => typeof v?.id === 'string')
     .map(({ id, name, active, archived }) => ({ id, name, active, archived }));
   const total = typeof answer?.count === 'number' ? Math.max(answer.count, variants.length) : variants.length;
-  return fitted({ variants, total });
+  return { variants, total };
 }

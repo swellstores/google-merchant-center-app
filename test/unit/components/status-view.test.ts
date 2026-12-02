@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { callRoute } from '../../../components/lib/api';
-import { issueSeverity, statusPanelModel, type OfferView, type ProductStatusView, type StatusIssue } from '../../../components/lib/status-view';
+import { hideChange, issueSeverity, statusPanelModel, type OfferView, type ProductStatusView, type StatusIssue } from '../../../components/lib/status-view';
 
 const NOW = Date.parse('2026-10-16T12:00:00Z');
 
@@ -21,7 +21,6 @@ describe('statusPanelModel', () => {
     expect(model.note).toBe('Not connected. This is the status from 2026-10-14.');
     expect(model.issues).toEqual([ISSUE]);
     expect(model.markets).toEqual([]);
-    expect(model.canResend).toBe(false);
   });
 
   it('live offers group by market with variant names', () => {
@@ -48,13 +47,11 @@ describe('statusPanelModel', () => {
     expect(model.markets[0].offers[1].issues).toEqual([{ ...ISSUE, tone: 'bad' }]);
     expect(model.note).toBe('And 2 more offers.');
     expect(model.issues).toEqual([]);
-    expect(model.canResend).toBe(true);
   });
 
-  it('a hidden product says so and offers no resend', () => {
+  it('a hidden product says so', () => {
     const model = statusPanelModel(view({ stored: { status: 'excluded', status_label: 'Hidden' } }), NOW);
     expect(model.headline).toEqual({ tone: 'neutral', text: 'Hidden from Google' });
-    expect(model.canResend).toBe(false);
   });
 
   it('a live error falls back to the stored status with a note', () => {
@@ -63,7 +60,6 @@ describe('statusPanelModel', () => {
     expect(model.headline).toEqual({ tone: 'ok', text: 'Approved' });
     expect(model.issues).toEqual([ISSUE]);
     expect(model.markets).toEqual([]);
-    expect(model.canResend).toBe(true);
   });
 
   it('the live headline counts the worst offers', () => {
@@ -116,6 +112,17 @@ describe('statusPanelModel', () => {
     expect(statusPanelModel(view({ stored: { ...stored, date_synced: null } }), NOW).lastSent).toBeNull();
     expect(statusPanelModel(view({ stored: { ...stored, date_synced: 'not a date' } }), NOW).lastSent).toBeNull();
     expect(statusPanelModel(view({ stored: {} }), NOW).lastSent).toBeNull();
+    // A skipped product's date is when the courier last looked at it
+    expect(statusPanelModel(view({ stored: { status: 'not_sent', sync_state: 'skipped', date_synced: stored.date_synced } }), NOW).lastSent).toBeNull();
+  });
+
+  it('says what the form’s “Hide from Google” does while the status is still the one from before', () => {
+    const listed = view({ stored: { status: 'pending' } });
+    const hidden = view({ stored: { status: 'excluded' } });
+    expect(hideChange(listed, false)).toBeNull();
+    expect(hideChange(hidden, true)).toBeNull();
+    expect(hideChange(listed, true)).toMatch(/is on\. Google removes the product/);
+    expect(hideChange(hidden, false)).toMatch(/is off\. Google gets the product/);
   });
 
   it('a product never sent reads Not sent', () => {

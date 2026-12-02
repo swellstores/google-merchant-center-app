@@ -1,15 +1,16 @@
 import type { ComponentProps } from '@swell/apps-sdk/components';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { callRoute } from './lib/api';
+import { APP_ID, callRoute } from './lib/api';
 import { issueKey } from './lib/dashboard';
-import { issueSeverity, statusPanelModel, type OfferIssue, type ProductStatusView, type StatusIssue } from './lib/status-view';
-import { Button, ExternalLink, Notice, Pill, Root, Stack } from './lib/ui';
+import { hideChange, issueSeverity, statusPanelModel, type OfferIssue, type ProductStatusView, type StatusIssue } from './lib/status-view';
+import { badge } from './lib/tone';
+import { click, ExternalLink, Muted, Root, Stack } from './lib/ui';
 
-export const config = { description: 'The live Google Merchant Center status of a product' };
+export const config = { description: 'The live Google Merchant Center status of a product', ui: true };
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const BORDERS = { bad: 'var(--bad)', info: 'var(--info)', ok: 'var(--ok)', neutral: 'var(--muted)' };
+const BORDERS = { bad: 'var(--swell-color-danger)', info: 'var(--swell-color-accent)', ok: 'var(--swell-color-success)', neutral: 'var(--swell-color-muted)' };
 
 function OfferIssues({ issues }: { issues: OfferIssue[] }) {
   return (
@@ -17,8 +18,8 @@ function OfferIssues({ issues }: { issues: OfferIssue[] }) {
       {issues.map((issue) => (
         <li key={issueKey(issue)} style={{ borderLeft: `3px solid ${BORDERS[issue.tone]}`, paddingLeft: 12 }}>
           <Stack gap={4}>
-            <strong>{issue.description}</strong>
-            {issue.detail && <div class="gmc-muted">{issue.detail}</div>}
+            <swell-text type="strong">{issue.description}</swell-text>
+            {issue.detail && <Muted>{issue.detail}</Muted>}
             {issue.documentation && <ExternalLink href={issue.documentation}>Google help</ExternalLink>}
           </Stack>
         </li>
@@ -35,11 +36,11 @@ function Issues({ issues }: { issues: StatusIssue[] }) {
         return (
           <li key={issueKey(issue)}>
             <Stack gap={4}>
-              <div class="gmc-actions">
-                <Pill tone={severity.tone}>{severity.label}</Pill>
-                <strong>{issue.description}</strong>
+              <div class="gmc-row">
+                <swell-badge {...badge(severity.tone)}>{severity.label}</swell-badge>
+                <swell-text type="strong">{issue.description}</swell-text>
               </div>
-              {issue.detail && <div class="gmc-muted">{issue.detail}</div>}
+              {issue.detail && <Muted>{issue.detail}</Muted>}
               {issue.documentation && <ExternalLink href={issue.documentation}>Google help</ExternalLink>}
             </Stack>
           </li>
@@ -50,58 +51,31 @@ function Issues({ issues }: { issues: StatusIssue[] }) {
 }
 
 export default function GoogleStatus(props: ComponentProps) {
-  const id = (props.context?.record as { id?: string } | undefined)?.id;
+  const record = props.context?.record as { id?: string; $app?: Record<string, { excluded?: boolean } | undefined> } | undefined;
+  const id = record?.id;
   const [view, setView] = useState<ProductStatusView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [queued, setQueued] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const fetchRef = useRef(props.fetch);
   fetchRef.current = props.fetch;
-  const mounted = useRef(true);
-
-  const [attempt, setAttempt] = useState(0);
-
-  function fetchStatus(isCurrent: () => boolean) {
-    callRoute<ProductStatusView>(fetchRef.current, `product?id=${encodeURIComponent(id!)}`)
-      .then((next) => {
-        if (!isCurrent()) return;
-        setView(next);
-        setError(null);
-      })
-      .catch((e) => isCurrent() && setError(messageOf(e)));
-  }
 
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
-    mounted.current = true;
     setView(null);
     setError(null);
-    fetchStatus(() => !cancelled);
+    callRoute<ProductStatusView>(fetchRef.current, `product?id=${encodeURIComponent(id)}`)
+      .then((next) => !cancelled && setView(next))
+      .catch((e) => !cancelled && setError(messageOf(e)));
     return () => {
       cancelled = true;
-      mounted.current = false;
     };
   }, [id, attempt]);
-
-  function resend() {
-    setBusy(true);
-    setQueued(false);
-    setError(null);
-    callRoute<{ queued: true }>(props.fetch, 'product', { op: 'resend', id })
-      .then(() => {
-        if (!mounted.current) return;
-        setQueued(true);
-        fetchStatus(() => mounted.current);
-      })
-      .catch((e) => mounted.current && setError(messageOf(e)))
-      .finally(() => mounted.current && setBusy(false));
-  }
 
   if (!id) {
     return (
       <Root>
-        <span class="gmc-muted">Save the product to send it to Google.</span>
+        <Muted>Save the product to send it to Google.</Muted>
       </Root>
     );
   }
@@ -111,89 +85,87 @@ export default function GoogleStatus(props: ComponentProps) {
       <Root>
         {error ? (
           <>
-            <Notice tone="bad">{error}</Notice>
-            <div class="gmc-actions">
-              <Button kind="text" onClick={() => setAttempt((n) => n + 1)}>
-                Try again
-              </Button>
+            <swell-status type="danger">{error}</swell-status>
+            <div>
+              <swell-link {...click(() => setAttempt((n) => n + 1))}>Try again</swell-link>
             </div>
           </>
         ) : (
-          <span class="gmc-muted" role="status">
-            Checking Google…
-          </span>
+          <Muted role="status">Checking Google…</Muted>
         )}
       </Root>
     );
   }
 
-  const model = statusPanelModel(view, Date.now());
+  const change = hideChange(view, record?.$app?.[APP_ID]?.excluded === true);
+  if (change) {
+    return (
+      <Root>
+        <Muted role="status">{change}</Muted>
+      </Root>
+    );
+  }
 
+  const model = statusPanelModel(view, Date.now());
   const hasDetails = model.markets.length > 0 || model.issues.length > 0;
 
+  // No card: it sits beside the preview in a row, and two frames cannot match each other's height
   return (
     <Root>
-      {/* No card: it sits beside the preview in a row, and two frames cannot match each other's height */}
-      <style>{'.gmc-google-status details[open] > summary { margin-bottom: 12px; }'}</style>
-      <div class="gmc-google-status" style={{ overflowWrap: 'anywhere' }}>
-        <Stack gap={16}>
-          <Stack gap={8}>
-            <div class="gmc-actions">
-              <Pill tone={model.headline.tone}>{model.headline.text}</Pill>
-              {model.checked && <span class="gmc-muted">{model.checked}</span>}
-            </div>
-            {model.summaries.length > 0 && (
-              <Stack as="ul" gap={4}>
-                {model.summaries.map((summary) => (
-                  <li key={summary.heading}>
-                    {summary.heading} — <Pill tone={summary.tone}>{summary.text}</Pill>
-                  </li>
-                ))}
-              </Stack>
-            )}
-            {model.accountNote && <span style={{ color: 'var(--warn)' }}>{model.accountNote}</span>}
-            {model.hidden && <span class="gmc-muted">{model.hidden}</span>}
+      <Stack gap={8}>
+        <div class="gmc-row">
+          <swell-badge {...badge(model.headline.tone)}>{model.headline.text}</swell-badge>
+          {model.checked && <Muted>{model.checked}</Muted>}
+        </div>
+        {model.summaries.length > 0 && (
+          <Stack as="ul" gap={4}>
+            {model.summaries.map((summary) => (
+              <li key={summary.heading}>
+                {summary.heading} — <swell-badge {...badge(summary.tone)}>{summary.text}</swell-badge>
+              </li>
+            ))}
           </Stack>
-          {model.refusal && <Notice tone="bad">{model.refusal}</Notice>}
-          {model.note && <span class="gmc-muted">{model.note}</span>}
-          {hasDetails && (
-            <details>
-              <summary>Details</summary>
-              <Stack gap={16}>
-                {model.markets.map((group) => (
-                  <Stack key={group.market} gap={8}>
-                    <strong>{group.heading}</strong>
-                    <Stack as="ul" gap={16} divided>
-                      {group.offers.map((offer, i) => (
-                        <li key={i}>
-                          <Stack gap={8}>
-                            <div class="gmc-actions">
-                              <Pill tone={offer.tone}>{offer.text}</Pill>
-                              <span>{offer.title}</span>
-                            </div>
-                            {offer.issues.length > 0 && <OfferIssues issues={offer.issues} />}
-                          </Stack>
-                        </li>
-                      ))}
-                    </Stack>
+        )}
+        {model.accountNote && (
+          <swell-status type="warning" appearance="plain">
+            {model.accountNote}
+          </swell-status>
+        )}
+        {model.hidden && <Muted>{model.hidden}</Muted>}
+      </Stack>
+      {model.refusal && <swell-status type="danger">{model.refusal}</swell-status>}
+      {model.note && <Muted>{model.note}</Muted>}
+      {hasDetails && (
+        <swell-disclosure toggle>
+          <swell-link slot="trigger" appearance="plain">
+            Details
+          </swell-link>
+          <div style={{ paddingTop: 12 }}>
+            <Stack gap={16}>
+              {model.markets.map((group) => (
+                <Stack key={group.market} gap={8}>
+                  <swell-text type="strong">{group.heading}</swell-text>
+                  <Stack as="ul" gap={16} divided>
+                    {group.offers.map((offer, i) => (
+                      <li key={i}>
+                        <Stack gap={8}>
+                          <div class="gmc-row">
+                            <swell-badge {...badge(offer.tone)}>{offer.text}</swell-badge>
+                            <swell-text>{offer.title}</swell-text>
+                          </div>
+                          {offer.issues.length > 0 && <OfferIssues issues={offer.issues} />}
+                        </Stack>
+                      </li>
+                    ))}
                   </Stack>
-                ))}
-                {model.issues.length > 0 && <Issues issues={model.issues} />}
-              </Stack>
-            </details>
-          )}
-          {error && <Notice tone="bad">{error}</Notice>}
-          {queued && <Notice tone="ok">Queued. Google gets it within a minute.</Notice>}
-          {model.lastSent && <span class="gmc-muted">{model.lastSent}</span>}
-          {model.canResend && (
-            <div class="gmc-actions">
-              <Button kind="secondary" disabled={busy} onClick={resend}>
-                {busy ? 'Queuing…' : 'Resend now'}
-              </Button>
-            </div>
-          )}
-        </Stack>
-      </div>
+                </Stack>
+              ))}
+              {model.issues.length > 0 && <Issues issues={model.issues} />}
+            </Stack>
+          </div>
+        </swell-disclosure>
+      )}
+      {model.lastSent && <Muted>{model.lastSent}</Muted>}
     </Root>
   );
 }

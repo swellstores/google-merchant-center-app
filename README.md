@@ -10,24 +10,24 @@ The app connects a Swell store to one Google Merchant Center account. Every acti
 
 ### Connection to Google Merchant Center
 
-Connects the store to one Merchant Center account through the merchant's own Google Cloud service account. Pick the country you sell to when you connect; its language and currency are set from it. The **Product link** is the address shoppers land on from Google, built from the product's slug or ID (a variant link can use the variant ID). **Check again** runs Google's checks (key, access token, API registration, account access, website) and shows what is wrong, next to the setup step it belongs to. **Disconnect** stops sending and forgets the key, and can also remove the products this store sent to Google. If Google stops accepting the connection, the store admins get one email.
+Connects the store to one Merchant Center account through the merchant's own Google Cloud service account. Pick the country you sell to when you connect; its language and currency are set from it. The **Product link** is the address shoppers land on from Google, built from the product's slug or ID (a variant link can use the variant ID). **Check again** runs Google's checks (key, access token, API registration, account access, website) and shows what is wrong, next to the setup step it belongs to. **Disconnect**, in the app's **Actions** menu, stops sending and forgets the key; its dialog can also remove the products this store sent to Google. If Google stops accepting the connection, the store admins get one email.
 
 - **Where you see it:** **Apps → Google Merchant Center → Settings** (Connection section), and the email "Google Merchant Center is disconnected".
-- **Built with:** the `GoogleConnect` component and the `connection` route function; the key and the cached access token in the app collection `connections` (private fields); the country in `markets`; the `connection-broken` notification.
+- **Built with:** the `GoogleConnect` component and the `connection` route function; the `disconnect` action; the key and the cached access token in the app collection `connections` (private fields); the country in `markets`; the `connection-broken` notification.
 
 ### Catalog sync
 
-Active products and their active variants are sent to Google in batches: one offer per variant, or one per product when it has no variants. A product is left out when it is inactive, hidden from Google, a gift card or subscription-only. Variants are judged one by one: a variant without a price or an image is skipped on its own, and a product is left out only when none of its variants qualify. Changes to a product, a variant or the stock are queued and sent within minutes. **Sync all** sends the whole catalog again, with progress. The app respects Google's daily limit, pauses when it is reached and resumes by itself.
+Active products and their active variants are sent to Google in batches: one offer per variant, or one per product when it has no variants. A product is left out when it is inactive, hidden from Google, a gift card or subscription-only. Variants are judged one by one: a variant without a price or an image is skipped on its own, and a product is left out only when none of its variants qualify. Changes to a product, a variant or the stock are queued and sent within minutes. **Sync all products** sends the whole catalog again, with progress. The app respects Google's daily limit, pauses when it is reached and resumes by itself.
 
-- **Where you see it:** **Apps → Google Merchant Center → Settings** (Overview section: progress, queue, **Sync all**).
-- **Built with:** `enqueue` (`product.created`, `.updated`, `.deleted`, the same for variants, and `product.stock_adjusted`), `courier` (runs at an alarm time, sends in batches), `hourly` (cron, every hour: starts due status checks and keeps the courier going), the app collections `queue-items`, `sync-states`, `alarms` and `markets`; the `sync` route function.
+- **Where you see it:** **Apps → Google Merchant Center → Settings** (Overview section: progress, queue, **Sync all products**).
+- **Built with:** `enqueue` (`product.created`, `.updated`, `.deleted`, the same for variants, and `product.stock_adjusted`), `courier` (runs at an alarm time and sends the queue in batches; the only function that sends products to Google), the `catalog-sync` workflow (**Sync all products**: puts the catalog into the queue page by page), `hourly` (cron, every hour: starts due status checks and restarts a sync or check whose run was lost), `courier-watch` (cron, every minute: wakes the courier for a queue nothing is sending), the app collections `queue-items`, `sync-states`, `alarms` and `markets`; the `sync` route function.
 
 ### Statuses
 
 Google reviews each offer. The app reads the result back and counts products as **Approved**, **Partly approved**, **Pending**, **Disapproved**, **Not sent** or **Hidden**. **Top issues** lists what Google reports most often, with a severity, the number of products and a few examples, and a link to Google's help. Statuses are checked roughly every hour; **Refresh statuses** checks them now. A product page shows the same status for that product.
 
 - **Where you see it:** **Apps → Google Merchant Center → Settings** (Overview section: counters, **Top issues**, **Refresh statuses**), a **Google** column in the product list, and the status panel on the product's **Google** tab.
-- **Built with:** the `SyncDashboard` and `GoogleStatus` components, the `sync` and `product` route functions, the product fields `status_label` and `date_status`.
+- **Built with:** the `SyncDashboard` and `GoogleStatus` components, the `status-refresh` workflow (reads the statuses, then the account's reasons, then once a day looks for products left in Google after they were deleted in Swell), the `sync` and `product` route functions, the product fields `status_label` and `date_status`.
 
 ### Account reasons
 
@@ -49,10 +49,10 @@ Every product has a **Google** tab. All of it is optional; the app sends what it
 - **MPN:** the manufacturer part number. Variants without their own use this one.
 - **Barcodes:** a table with a GTIN (UPC, EAN, ISBN) and, if needed, an MPN for each variant. A variant's MPN overrides the product's.
 - **Variant attributes:** for products with variants, shows Color, Size, Material and Pattern. Pick the variant option that holds each one, and every variant sends its own value. When Google asks for one, the row says so. Every variant also sends all its options to Google as variant options, as named in Swell.
-- **Status** and **Preview:** what Google says about the product right now, and how the product can look in Google Shopping, built from the unsaved form. The status panel also has **Resend now**, which queues the product for Google again. It shows only while the store is connected and the product is not hidden.
+- **Status** and **Preview:** what Google says about the product right now, and how the product can look in Google Shopping, built from the unsaved form. Under them, **Resend to Google** queues the product for Google again. It shows while the product is not hidden.
 
 - **Where you see it:** the **Google** tab on the product page.
-- **Built with:** the content view `content/products.json`, with native fields for hiding, brand, condition, category, MPN, age group and gender; the components `GtinTable`, `GoogleNeeds`, `GoogleStatus` and `ShoppingPreview`; the `product` route function; the product fields under `$app.google_merchant_center`.
+- **Built with:** the content view `content/products.json`, with native fields for hiding, brand, condition, category, MPN, age group and gender; the components `GtinTable`, `GoogleNeeds`, `GoogleStatus` and `ShoppingPreview`; the `resend-product` action; the `product` route function; the product fields under `$app.google_merchant_center`.
 
 ---
 
@@ -91,7 +91,7 @@ Open **Apps → Google Merchant Center → Settings** (Connection section) in yo
 - **Fill in the Google tab** for products Google disapproves: most often a brand, barcodes, or the **Variant attributes**.
 - **Hide what you do not want listed** with **Hide from Google**.
 - **Look in now and then** at **Apps → Google Merchant Center → Settings** (Overview section). The account card says what Merchant Center needs from you; **Top issues** says what Google found in the products.
-- **Sync all** after changes made outside Swell or when Google lost products. **Refresh statuses** to see Google's latest verdict.
+- **Sync all products** after changes made outside Swell or when Google lost products. **Refresh statuses** to see Google's latest verdict.
 
 ---
 
@@ -118,7 +118,7 @@ swell app push           # deploy to the store
 ```
 
 
-**Where things are:** `functions/` (route functions, event and cron entry points, shared code in `functions/lib/`), `components/` (the Connection and Overview sections of the app's Settings, and the product tab components), `models/` (app collections), `content/` (the product view), `settings/`, `notifications/`, `test/unit/`, `assets/` (icon and screenshots).
+**Where things are:** `functions/` (route, event, cron and action functions and the two workflows, shared code in `functions/lib/`), `components/` (the Connection and Overview sections of the app's Settings, and the product tab components, built with the Swell UI kit so they follow the dashboard's look and theme), `models/` (app collections), `content/` (the product view), `settings/`, `notifications/`, `test/unit/`, `assets/` (icon and screenshots).
 
 ## License
 

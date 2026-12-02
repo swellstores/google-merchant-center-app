@@ -90,19 +90,20 @@ export function enqueueWrite(current: QueueItem | undefined, plan: QueuePlan): B
 }
 
 /**
- * Queues a product's change and makes sure the courier comes within
- * ENQUEUE_DELAY_MS: one read, one write. While the store is not connected
- * nothing is queued; the catalog sync after connecting again covers it.
+ * Queues a product's change and makes sure the courier comes for it: one
+ * read, one write. While the store is not connected nothing is queued (the
+ * answer is false); the catalog sync after connecting again covers it.
  */
-export async function queueChange(ctx: AppContext, plan: QueuePlan): Promise<void> {
+export async function queueChange(ctx: AppContext, plan: QueuePlan): Promise<boolean> {
   const answers = await swellBatch(ctx.swell, [connectionRead, productItemsRead([plan.productId]), alarmRead]);
   const connection = listOf<Connection>(answers[0], 'the connection')[0];
-  if (connection?.status !== 'connected') return;
+  if (connection?.status !== 'connected') return false;
   const current = mergeTarget(listOf<QueueItem>(answers[1], 'the queue'), plan);
   const wake = armWrite(listOf<Alarm>(answers[2], 'the alarm')[0] ?? null, ctx.now(), ENQUEUE_DELAY_MS);
   const writes = [enqueueWrite(current, plan), ...(wake ? [wake] : [])];
   const results = await swellBatch(ctx.swell, writes);
   results.forEach((result, i) => recordOf(result, `the write to ${writes[i].url}`));
+  return true;
 }
 
 /** The oldest items, leaving out `exclude` (items this run took already). */

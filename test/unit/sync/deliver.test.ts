@@ -115,6 +115,20 @@ describe('deliver', () => {
     expect(fields.status_label).toMatch(/^Not sent: /);
   });
 
+  it('leaves a product alone that was skipped before for the same reason, and writes when the reason changes', async () => {
+    const { env, appFields, collections } = setup([mug({ images: [] })], {}, steppingClock());
+    await deliver(env, [unit('p1')]);
+    const first = { ...appFields('p1') };
+    expect(first).toMatchObject({ sync_state: 'skipped', sync_reason: 'no_image' });
+    const again = await deliver(env, [unit('p1')]);
+    expect(again.done.map((u) => u.productId)).toEqual(['p1']);
+    expect(appFields('p1')).toEqual(first);
+    collections['/products'][0].active = false;
+    await deliver(env, [unit('p1')]);
+    expect(appFields('p1')).toMatchObject({ sync_state: 'skipped', sync_reason: 'inactive' });
+    expect(appFields('p1').date_synced).not.toBe(first.date_synced);
+  });
+
   it('a product hidden from Google gets the excluded status', async () => {
     const { env, appFields } = setup([mug({ $app: { [APP_ID]: { excluded: true } } })]);
     await deliver(env, [unit('p1')]);

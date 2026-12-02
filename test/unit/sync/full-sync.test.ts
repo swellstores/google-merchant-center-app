@@ -1,148 +1,140 @@
 import { describe, expect, it } from 'vitest';
-import type { Market } from '../../../functions/lib/connection/markets';
-import { Outbox, swellBatch } from '../../../functions/lib/swell-batch';
-import type { DeliveryEnv } from '../../../functions/lib/sync/deliver';
-import { fullSyncPass, JOB_PAGE, pageRead } from '../../../functions/lib/sync/full-sync';
-import { newFullSyncJob, stateById } from '../../../functions/lib/sync/state';
-import { Budget } from '../../../functions/lib/time';
+import { CATALOG_STEP_MS, catalogStep, failCatalogSync, JOB_PAGE, startCatalogSync } from '../../../functions/lib/sync/full-sync';
+import { newFullSyncJob } from '../../../functions/lib/sync/state';
 import { fixedClock, NOW, steppingClock, testContext } from '../../helpers/context';
-import { createFakeGoogle, type FakeGoogleOptions } from '../../helpers/fake-google';
 import { batchesOf, createFakeSwell } from '../../helpers/fake-swell';
-import { takeQueue } from '../../helpers/store';
+import { enqueue, loadAlarm, loadState, saveState, setAlarm, takeQueue } from '../../helpers/store';
 
-const MARKET: Market = { id: 'm1', country: 'US', language: 'en', currency: 'USD', link_template: 'https://s.example.com/p/{slug}', data_source: 'accounts/1/dataSources/1' };
-const product = (n: number) => ({
-  id: n.toString(16).padStart(24, 'a'), name: `P${n}`, slug: `p${n}`, active: true, price: 5, images: [{ file: { url: `https://cdn.example.com/${n}.jpg` } }],
-});
+const at = (ms: number) => new Date(ms).toISOString();
+const CONNECTED = { status: 'connected', merchant_id: '123' };
+const product = (n: number) => ({ id: n.toString(16).padStart(24, '0'), name: `P${n}`, slug: `p${n}` });
+const catalog = (n: number) => Array.from({ length: n }, (_, i) => product(i + 1));
+const RUN = 'run-1';
 
-function setup(products: Record<string, any>[], googleOptions: FakeGoogleOptions = {}, clock = fixedClock()) {
-  const google = createFakeGoogle(googleOptions);
-  const fake = createFakeSwell({ products });
-  const ctx = testContext(fake.swell, google.fetch, clock);
-  const env: DeliveryEnv = {
-    ctx, accountId: '1', token: 't', markets: [MARKET], defaults: { condition: 'new' }, budget: new Budget(clock, 7000), outbox: new Outbox(fake.swell),
-  };
-  return { google, ctx, env, ...fake };
+function setup(products = catalog(3), connection: Record<string, unknown> | undefined = CONNECTED, clock = fixedClock()) {
+  const fake = createFakeSwell({ products, connection });
+  return { ...fake, ctx: testContext(fake.swell, undefined, clock) };
 }
 
-describe('catalog sync', () => {
-  it('sends one page and moves the cursor past it', async () => {
-    const products = Array.from({ length: JOB_PAGE + 3 }, (_, i) => product(i + 1));
-    const { google, env } = setup(products);
-    const first = await fullSyncPass(env, newFullSyncJob(NOW));
-    const sorted = products.map((p) => p.id).sort();
-    expect(first).toMatchObject({ progressed: true, job: { status: 'running', done: JOB_PAGE, cursor: sorted[JOB_PAGE - 1] } });
-    const second = await fullSyncPass(env, first.job);
-    expect(second.job).toMatchObject({ status: 'done', done: JOB_PAGE + 3 });
-    expect(google.inputs.size).toBe(JOB_PAGE + 3);
+/** A store whose catalog sync `runId` owns. */
+async function owned(products = catalog(3), runId = RUN, clock = fixedClock()) {
+  const store = setup(products, CONNECTED, clock);
+  await startCatalogSync(store.ctx, runId);
+  return store;
+}
+
+describe('startCatalogSync', () => {
+  it('takes a new job from the first product for its run', async () => {
+    const { ctx, swell } = setup();
+    expect(await startCatalogSync(ctx, RUN)).toMatchObject({ status: 'running', run_id: RUN, cursor: null, done: 0 });
+    expect((await loadState(swell)).full_sync).toEqual(newFullSyncJob(NOW, RUN));
   });
 
-  it('reads a page with its products once and counts the catalog on the first page', async () => {
-    const products = [product(1), product(2)];
-    const { env, swell, collections } = setup(products);
-    const pass = await fullSyncPass(env, newFullSyncJob(NOW));
-    expect(swell.get).not.toHaveBeenCalled();
-    const [read] = batchesOf(swell);
-    expect(read).toEqual([{ method: 'get', url: '/products', data: { sort: 'id asc', limit: JOB_PAGE, expand: ['variants:1000'] } }]);
-    expect(pass.job).toMatchObject({ status: 'done', total: 2, done: 2 });
-    expect(collections['/products'].every((p) => p.$app?.google_merchant_center?.sync_state === 'sent')).toBe(true);
+  it('takes a running job over from another run: the older one stops at its next step', async () => {
+    const { ctx, swell } = await owned();
+    await startCatalogSync(ctx, 'run-2');
+    expect((await loadState(swell)).full_sync).toMatchObject({ run_id: 'run-2', cursor: null });
+    expect(await catalogStep(ctx, RUN)).toEqual({ next: 'stop', reason: 'A newer catalog sync took over' });
   });
 
-  it('sends its writes with the caller’s reads in one round trip after Google', async () => {
-    const { env, swell, collections } = setup([product(1)]);
-    collections['/sync-states'].push({ id: 's1', backoff: 0 });
-    const pass = await fullSyncPass(env, newFullSyncJob(NOW), [stateById('s1')]);
-    expect(pass.answers).toEqual([expect.objectContaining({ id: 's1' })]);
-    expect(batchesOf(swell).map((batch) => batch.map((op) => op.method))).toEqual([['get'], ['put', 'get']]);
+  it('resumes a running job from its cursor, and starts anew when there is none to resume', async () => {
+    const { ctx, swell } = await owned();
+    const { id } = await loadState(swell);
+    await saveState(swell, id, { full_sync: { $set: { ...newFullSyncJob(NOW - 7_200_000, RUN), cursor: 'p9', done: 50, total: 80 } } });
+    const later = { ...ctx, now: fixedClock(NOW + 60_000) };
+    expect(await startCatalogSync(later, 'run-2', true)).toMatchObject({ run_id: 'run-2', cursor: 'p9', done: 50, date_progress: at(NOW + 60_000) });
+    await saveState(swell, id, { full_sync: { $set: { ...newFullSyncJob(NOW, 'run-2'), status: 'done' } } });
+    expect(await startCatalogSync(later, 'run-3', true)).toMatchObject({ run_id: 'run-3', cursor: null, done: 0 });
   });
 
-  it('reads the page with the writes that wait, and takes a page the caller read', async () => {
-    const { env, swell } = setup([product(1)]);
-    env.outbox.add({ method: 'delete', url: '/queue-items/q1' });
-    await fullSyncPass(env, newFullSyncJob(NOW));
-    expect(batchesOf(swell)[0].map((op) => op.method)).toEqual(['delete', 'get']);
+  it('is refused on a store that is not connected', async () => {
+    const { ctx, collections } = setup(catalog(1), { ...CONNECTED, status: 'broken' });
+    await expect(startCatalogSync(ctx, RUN)).rejects.toMatchObject({ code: 'not_connected', status: 409 });
+    expect(collections['/sync-states']).toHaveLength(0);
+  });
+});
 
-    const job = newFullSyncJob(NOW);
-    const [page] = await swellBatch(swell, [pageRead(job)]);
+describe('catalogStep', () => {
+  it('queues the catalog as full changes, arms the courier and finishes', async () => {
+    const products = catalog(JOB_PAGE + 3);
+    const { ctx, swell, collections } = await owned(products);
+    expect(await catalogStep(ctx, RUN)).toEqual({ next: 'done' });
+    expect(collections['/queue-items'].map((item) => [item.product_id, item.kind])).toEqual(products.map((p) => [p.id, 'full']).sort());
+    expect((await loadState(swell)).full_sync).toMatchObject({ status: 'done', done: JOB_PAGE + 3, total: JOB_PAGE + 3, date_finished: at(NOW), error: null });
+    expect((await loadAlarm(swell)).wake_at).toBe(at(NOW + 15_000));
+  });
+
+  it('takes a page in three round trips: the page with the alarm, its queue items, the writes', async () => {
+    const { ctx, swell } = await owned(catalog(2));
     swell.post.mockClear();
-    expect((await fullSyncPass(env, job, [], page)).progressed).toBe(true);
-    expect(batchesOf(swell).map((batch) => batch.map((op) => op.method))).toEqual([['put']]);
+    await catalogStep(ctx, RUN);
+    const [check, page, items, writes] = batchesOf(swell).map((batch) => batch.map((op) => `${op.method} ${op.url.replace(/\/[0-9a-f]{24}$/, '/:id')}`));
+    expect(check).toEqual(['get /connections', 'get /sync-states']);
+    expect(page).toEqual(['get /products', 'get /alarms']);
+    expect(items).toEqual(['get /queue-items']);
+    expect(writes).toEqual(['put /sync-states/:id', 'post /queue-items', 'post /queue-items', 'post /alarms']);
+    expect(batchesOf(swell)[1][0].data).toMatchObject({ fields: 'id', limit: JOB_PAGE, sort: 'id asc' });
+    expect(batchesOf(swell)[3][0].data).toMatchObject({ where: { 'full_sync.run_id': RUN } });
   });
 
-  it('leaves a page none of which went out, without a round trip', async () => {
-    // Clock reads 4 s apart: the first batch already starts past its reserve.
-    const { env, swell, google } = setup([product(1), product(2)], {}, steppingClock(undefined, 4000));
-    const job = newFullSyncJob(NOW);
-    const [page] = await swellBatch(swell, [pageRead(job)]);
-    swell.post.mockClear();
-    const pass = await fullSyncPass(env, job, [stateById('s1')], page);
-    expect(google.batches()).toBe(0);
-    expect(pass).toEqual({ job, sentOps: 0, progressed: false, answers: [] });
-    expect(swell.post).not.toHaveBeenCalled();
+  it('merges a product already in the queue into one full item', async () => {
+    const [first, second] = catalog(2);
+    const { ctx, swell, collections } = await owned([first, second]);
+    await enqueue(swell, { productId: first.id, kind: 'light' });
+    await catalogStep(ctx, RUN);
+    expect(collections['/queue-items'].map((item) => [item.product_id, item.kind])).toEqual([
+      [first.id, 'full'],
+      [second.id, 'full'],
+    ]);
   });
 
-  it('does not move past a product that was kept', async () => {
-    const { env } = setup([product(1)], { batch: { status: 503, body: {} } });
-    const pass = await fullSyncPass(env, newFullSyncJob(NOW));
-    expect(pass.progressed).toBe(false);
-    expect(pass.job).toMatchObject({ status: 'running', cursor: null, done: 0 });
-    expect(pass.failure?.kind).toBe('server');
+  it('keeps a later alarm: a back-off or the quota pause holds', async () => {
+    const { ctx, swell } = await owned();
+    await setAlarm(ctx, NOW + 600_000);
+    await catalogStep(ctx, RUN);
+    expect((await loadAlarm(swell)).wake_at).toBe(at(NOW + 600_000));
   });
 
-  it('moves past a product Google failed on and queues it (Ruling 26)', async () => {
-    const products = [product(1), product(2), product(3)];
-    const outage = { status: 500, body: { error: { message: 'Internal error encountered.' } } };
-    const { env, swell } = setup(products, { offerErrors: { [products[1].id]: outage } });
-    const pass = await fullSyncPass(env, newFullSyncJob(NOW));
-    await env.outbox.send();
-    expect(pass.failure).toMatchObject({ kind: 'server', status: 500 });
-    expect(pass.progressed).toBe(true);
-    expect(pass.job).toMatchObject({ cursor: products.map((p) => p.id).sort()[2], done: 3 });
-    expect((await takeQueue(swell, 10)).map((q) => [q.product_id, q.kind])).toEqual([[products[1].id, 'full']]);
+  it('ends a step when its time is up and goes on from the cursor in the next', async () => {
+    const products = catalog(3 * JOB_PAGE);
+    const { ctx, swell } = await owned(products, RUN, steppingClock(NOW, CATALOG_STEP_MS / 2));
+    expect(await catalogStep(ctx, RUN)).toEqual({ next: 'more' });
+    const job = (await loadState(swell)).full_sync!;
+    expect(job).toMatchObject({ status: 'running', total: 3 * JOB_PAGE });
+    expect(job.done).toBeLessThan(3 * JOB_PAGE);
+    expect(job.cursor).toBe(products[job.done - 1].id);
+    while ((await catalogStep(ctx, RUN)).next === 'more');
+    expect((await loadState(swell)).full_sync).toMatchObject({ status: 'done', done: 3 * JOB_PAGE });
+    expect(await takeQueue(swell, 1000)).toHaveLength(3 * JOB_PAGE);
   });
 
-  it('keeps its place when Google refuses the key mid-page', async () => {
-    const products = [product(1), product(2), product(3)];
-    const refused = { status: 401, body: { error: { message: 'Request had invalid authentication credentials.' } } };
-    const { env, swell } = setup(products, { offerErrors: { [products[1].id]: refused } });
-    const pass = await fullSyncPass(env, newFullSyncJob(NOW));
-    await env.outbox.send();
-    expect(pass.failure?.kind).toBe('auth');
-    expect(pass.job).toMatchObject({ status: 'running', cursor: products[0].id, done: 1 });
-    expect(await takeQueue(swell, 10)).toEqual([]);
+  it('stops, and its progress does not land, when a newer run takes the job during the step', async () => {
+    const { ctx, swell } = await owned();
+    const post = swell.post.getMockImplementation()!;
+    // A newer run starts while this step reads its page.
+    swell.post.mockImplementation(async (url: string, data: any) => {
+      if (url === '/:batch' && data.some((op: any) => op.url === '/products')) await startCatalogSync(ctx, 'run-2');
+      return post(url, data);
+    });
+    expect(await catalogStep(ctx, RUN)).toEqual({ next: 'stop', reason: 'A newer catalog sync took over' });
+    expect((await loadState(swell)).full_sync).toMatchObject({ run_id: 'run-2', done: 0, status: 'running' });
   });
 
-  it('hands products it could not finish to the queue and moves on', async () => {
-    const variants = Array.from({ length: 120 }, (_, i) => ({ id: `v${i}`, name: `V${i}`, active: true }));
-    const big = { ...product(1), variants: { results: variants } };
-    const small = product(2);
-    // Clock reads: Budget, one offer build per product, one check per batch.
-    // Each read moves 1.4 s, so the second batch starts past the reserve.
-    const { google, env, swell } = setup([small, big], {}, steppingClock(undefined, 1400));
-    const job = { status: 'running' as const, cursor: null, total: 2, done: 0, date_started: new Date(NOW).toISOString() };
-    const pass = await fullSyncPass(env, job);
-    expect(google.batches()).toBe(1);
-    expect(pass.failure).toBeUndefined();
-    expect(pass.progressed).toBe(true);
-    expect(pass.job).toMatchObject({ cursor: [big.id, small.id].sort()[1], done: 2 });
-    // The hand-off waits for the caller's next round trip.
-    expect(env.outbox.size).toBe(2);
-    await env.outbox.send();
-    const queued = await takeQueue(swell, 10);
-    expect(queued.map((q) => q.product_id).sort()).toEqual([big.id, small.id].sort());
-    expect(queued.every((q) => q.kind === 'full')).toBe(true);
-    // The ids Google already holds for the big product stay known.
-    expect(queued.find((q) => q.product_id === big.id)?.input_ids).toHaveLength(google.inputs.size);
+  it('stops when the store was disconnected', async () => {
+    const { ctx, swell, collections } = await owned();
+    await swell.put(`/connections/${collections['/connections'][0].id}`, { status: 'disconnected' });
+    expect(await catalogStep(ctx, RUN)).toEqual({ next: 'stop', reason: 'Google Merchant Center was disconnected' });
+    expect(collections['/queue-items']).toHaveLength(0);
   });
+});
 
-  it('merges a hand-off into the product’s queue item', async () => {
-    const variants = Array.from({ length: 120 }, (_, i) => ({ id: `v${i}`, name: `V${i}`, active: true }));
-    const big = { ...product(1), variants: { results: variants } };
-    // Clock reads 2 s apart: the second batch starts past the reserve.
-    const { env, swell, collections } = setup([big], {}, steppingClock(undefined, 2000));
-    collections['/queue-items'].push({ id: 'q1', product_id: big.id, kind: 'light', input_ids: [], revision: 2, date_created: '2026-01-01T00:00:00.000Z' });
-    await fullSyncPass(env, newFullSyncJob(NOW));
-    await env.outbox.send();
-    expect(await takeQueue(swell, 10)).toEqual([expect.objectContaining({ id: 'q1', kind: 'full', revision: 3 })]);
+describe('failCatalogSync', () => {
+  it('says why on the job its run owns, and leaves a newer run’s job alone', async () => {
+    const { ctx, swell } = await owned();
+    await failCatalogSync(ctx, RUN, 'Swell was down');
+    expect((await loadState(swell)).full_sync).toMatchObject({ status: 'done', error: 'Swell was down', date_finished: at(NOW) });
+    await startCatalogSync(ctx, 'run-2');
+    await failCatalogSync(ctx, RUN, 'late');
+    expect((await loadState(swell)).full_sync).toMatchObject({ status: 'running', run_id: 'run-2', error: null });
   });
 });

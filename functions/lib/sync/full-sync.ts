@@ -1,91 +1,89 @@
-import type { GoogleApiError } from '../google/http';
-import type { SwellProduct } from '../mapping/types';
-import { countOf, listOf, type BatchOp } from '../swell-batch';
+import { connectionRead, type Connection } from '../connection/store';
+import { AppError, type AppContext } from '../context';
+import { countOf, listOf, recordOf, swellBatch, type BatchOp } from '../swell-batch';
 import { iso } from '../time';
-import { deliver, PASS_PRODUCTS, type DeliveryEnv } from './deliver';
-import { enqueueWrite, mergeTarget, productItemsRead, type QueueItem, type WorkUnit } from './queue';
-import type { FullSyncJob } from './state';
+import type { StepOutcome } from '../workflow';
+import { alarmRead, armWrite, ENQUEUE_DELAY_MS, type Alarm } from './alarm';
+import { enqueueWrite, mergeTarget, productItemsRead, type QueueItem } from './queue';
+import { newFullSyncJob, ownedStateWrite, stateRead, stateWrite, type FullSyncJob, type SyncState } from './state';
 
-export const JOB_PAGE = PASS_PRODUCTS;
+/** Products queued per page: one read of ids, one of their queue items, one batch of writes. */
+export const JOB_PAGE = 50;
+/** A step queues pages while this much of its time is left. */
+export const CATALOG_STEP_MS = 20_000;
 
-/** The next page of the catalog, with the products' variants. */
-export const pageRead = (job: FullSyncJob): BatchOp => ({
+/** The next page of the catalog, ids only. */
+export const pageRead = (cursor: string | null): BatchOp => ({
   method: 'get',
   url: '/products',
-  data: { ...(job.cursor ? { where: { id: { $gt: job.cursor } } } : {}), sort: 'id asc', limit: JOB_PAGE, expand: ['variants:1000'] },
+  data: { ...(cursor ? { where: { id: { $gt: cursor } } } : {}), sort: 'id asc', limit: JOB_PAGE, fields: 'id' },
 });
 
-export interface PassResult<J> {
-  job: J;
-  sentOps: number;
-  failure?: GoogleApiError;
-  progressed: boolean;
-  /** The answers to the caller's `reads` */
-  answers: unknown[];
+const firstOf = <T>(answer: unknown, what: string): T | null => listOf<T>(answer, what)[0] ?? null;
+
+/**
+ * The run takes the catalog sync: a new one from the first product, or with
+ * `resume` the one a lost run left, from its cursor. Taking it over is what
+ * stops an older run, at its next step.
+ */
+export async function startCatalogSync(ctx: AppContext, runId: string, resume = false): Promise<FullSyncJob> {
+  const answers = await swellBatch(ctx.swell, [connectionRead, stateRead]);
+  if (firstOf<Connection>(answers[0], 'the connection')?.status !== 'connected') {
+    throw new AppError('not_connected', 'Google Merchant Center is not connected. Connect it in the Connection section first.', 409);
+  }
+  const state = firstOf<SyncState>(answers[1], 'the sync state');
+  const now = ctx.now();
+  const current = state?.full_sync;
+  const job: FullSyncJob = resume && current?.status === 'running' ? { ...current, run_id: runId, date_progress: iso(now) } : newFullSyncJob(now, runId);
+  const [saved] = await swellBatch(ctx.swell, [stateWrite(state?.id, { full_sync: { $set: job } })]);
+  recordOf(saved, 'the catalog sync');
+  return job;
 }
 
 /**
- * One page of the catalog sync, a cursor over product ids that the courier
- * advances (`newFullSyncJob` starts one). The cursor moves past the whole page
- * and products that were kept or never reached go to the queue, which
- * continues them across runs, also when some products' parts failed: one
- * product Google keeps failing never stalls the sync. A whole batch that
- * failed, or a refused key or quota, moves it only over the leading done
- * products; a page none of which went out stays for the next run.
- *
- * `page` is the answer to `pageRead(job)` when the caller has it; otherwise
- * the page is read with the writes that wait. One round trip after Google's
- * answer sends the writes and reads what the hand-off needs along with the
- * caller's `reads`; the hand-off waits in `env.outbox`.
+ * One step of the catalog sync: pages of products go into the queue, as
+ * `full` changes, while the step has time. The courier sends them, so the
+ * catalog and the merchant's edits never race to Google. Each page arms the
+ * courier and writes the progress only while the run still owns the job.
  */
-export async function fullSyncPass(env: DeliveryEnv, job: FullSyncJob, reads: BatchOp[] = [], page?: unknown): Promise<PassResult<FullSyncJob>> {
-  const answer = page === undefined ? (await env.outbox.send([pageRead(job)]))[0] : page;
-  const products = listOf<SwellProduct>(answer, 'the catalog page');
-  const total = job.cursor === null && !job.total ? countOf(answer) : job.total;
-  if (!products.length) {
-    const answers = await env.outbox.send(reads);
-    return { job: { ...job, total, status: 'done', date_finished: iso(env.ctx.now()) }, sentOps: 0, progressed: true, answers };
-  }
+export async function catalogStep(ctx: AppContext, runId: string): Promise<StepOutcome> {
+  const deadline = ctx.now() + CATALOG_STEP_MS;
+  let answers = await swellBatch(ctx.swell, [connectionRead, stateRead]);
+  if (firstOf<Connection>(answers[0], 'the connection')?.status !== 'connected') return { next: 'stop', reason: 'Google Merchant Center was disconnected' };
+  const state = firstOf<SyncState>(answers[1], 'the sync state');
+  let job = state?.full_sync;
+  if (!state || !job || job.run_id !== runId) return { next: 'stop', reason: 'A newer catalog sync took over' };
 
-  const ids = products.map((product) => product.id);
-  const report = await deliver(
-    env,
-    ids.map((productId) => ({ productId, kind: 'full' as const, inputIds: [], queueItemIds: [], attempts: 0 })),
-    new Map(products.map((product): [string, SwellProduct] => [product.id, product])),
-  );
-  if (report.untouched.length === ids.length) return { job, sentOps: 0, progressed: false, answers: [] };
-  const finished = new Set(report.done.map((unit) => unit.productId));
-  let cursor = job.cursor;
-  let done = job.done;
-  let leftovers: WorkUnit[] = [];
-  if (report.failure && !report.short) {
-    for (const id of ids) {
-      if (!finished.has(id)) break;
-      cursor = id;
-      done++;
-    }
-  } else {
-    leftovers = [...report.kept, ...report.untouched];
-    cursor = ids[ids.length - 1];
-    done += ids.length;
-  }
+  while (job.status === 'running' && ctx.now() < deadline) {
+    answers = await swellBatch(ctx.swell, [pageRead(job.cursor), alarmRead]);
+    const ids = listOf<{ id: string }>(answers[0], 'the catalog page').map((product) => product.id);
+    const alarm = firstOf<Alarm>(answers[1], 'the alarm');
+    const total = job.cursor === null && !job.total ? countOf(answers[0]) : job.total;
+    const items = ids.length ? listOf<QueueItem>((await swellBatch(ctx.swell, [productItemsRead(ids)]))[0], 'the queue') : [];
 
-  const lookup = leftovers.length ? [productItemsRead(leftovers.map((unit) => unit.productId))] : [];
-  const answers = await env.outbox.send([...lookup, ...reads]);
-  if (leftovers.length) {
-    const items = listOf<QueueItem>(answers[0], 'the queue');
-    env.outbox.add(
-      ...leftovers.map((unit) => {
-        const plan = { productId: unit.productId, kind: 'full' as const, inputIds: unit.progress ?? [] };
-        return enqueueWrite(mergeTarget(items, plan), plan);
-      }),
-    );
+    const now = ctx.now();
+    const next: FullSyncJob = { ...job, total, cursor: ids.at(-1) ?? job.cursor, done: job.done + ids.length, date_progress: iso(now) };
+    if (ids.length < JOB_PAGE) Object.assign(next, { status: 'done', date_finished: iso(now) });
+    const plans = ids.map((productId) => ({ productId, kind: 'full' as const }));
+    const wake = ids.length ? armWrite(alarm, now, ENQUEUE_DELAY_MS) : null;
+    const writes = [
+      ownedStateWrite(state.id, 'full_sync', runId, { full_sync: { $set: next } }),
+      ...plans.map((plan) => enqueueWrite(mergeTarget(items, plan), plan)),
+      ...(wake ? [wake] : []),
+    ];
+    const results = await swellBatch(ctx.swell, writes);
+    // An empty answer: the progress did not land because the run lost the job.
+    if (!recordOf(results[0], 'the catalog sync progress')) return { next: 'stop', reason: 'A newer catalog sync took over' };
+    results.slice(1).forEach((result, i) => recordOf(result, `the write to ${writes[i + 1].url}`));
+    job = next;
   }
+  return job.status === 'done' ? { next: 'done' } : { next: 'more' };
+}
 
-  const next: FullSyncJob = { ...job, total, cursor, done };
-  if (ids.length < JOB_PAGE && cursor === ids[ids.length - 1]) {
-    next.status = 'done';
-    next.date_finished = iso(env.ctx.now());
-  }
-  return { job: next, sentOps: report.sentOps, failure: report.failure, progressed: cursor !== job.cursor, answers: answers.slice(lookup.length) };
+/** A run that failed says why on its job, unless a newer run owns it. */
+export async function failCatalogSync(ctx: AppContext, runId: string, message: string): Promise<void> {
+  const state = firstOf<SyncState>((await swellBatch(ctx.swell, [stateRead]))[0], 'the sync state');
+  if (!state) return;
+  const now = iso(ctx.now());
+  await swellBatch(ctx.swell, [ownedStateWrite(state.id, 'full_sync', runId, { full_sync: { status: 'done', error: message, date_finished: now, date_progress: now } })]);
 }

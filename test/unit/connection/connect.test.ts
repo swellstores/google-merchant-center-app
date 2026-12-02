@@ -7,7 +7,7 @@ import type { ServiceAccountKey } from '../../../functions/lib/google/jwt';
 import { newOrphanScanJob } from '../../../functions/lib/status/orphans';
 import { newStatusRefreshJob, type StatusSummary } from '../../../functions/lib/status/refresh';
 import type { AccountCheck } from '../../../functions/lib/sync/state';
-import { fixedClock, NOW, slowServices, testContext } from '../../helpers/context';
+import { fixedClock, NOW, slowServices, testContext, withWorkflows } from '../../helpers/context';
 import { createFakeGoogle, type FakeGoogleOptions } from '../../helpers/fake-google';
 import { batchesOf, createFakeSwell, roundTrips } from '../../helpers/fake-swell';
 import { makeServiceAccountKey } from '../../helpers/keys';
@@ -31,7 +31,7 @@ const CHECK = () => ({ key: keyJson, merchant_id: '123', ...MARKET });
 function setup(options: FakeGoogleOptions = {}) {
   const google = createFakeGoogle(options);
   const fake = createFakeSwell({ products: [{ id: 'p1' }, { id: 'p2' }] });
-  return { google, ...fake, ctx: testContext(fake.swell, google.fetch) };
+  return { google, ...fake, ...withWorkflows(testContext(fake.swell, google.fetch)) };
 }
 
 /** The same store a minute later, as a later admin request sees it. */
@@ -207,7 +207,7 @@ describe('activate', () => {
   });
 
   it('creates the market from the store and starts the catalog sync in one write', async () => {
-    const { ctx, swell } = setup();
+    const { ctx, swell, started } = setup();
     await check(ctx, CHECK());
     forget(swell);
     const view = await activate(later(ctx), MARKET);
@@ -217,8 +217,37 @@ describe('activate', () => {
     expect(roundTrips(swell)).toBe(3);
     expect(view.connection).toMatchObject({ status: 'connected', merchant_id: '123' });
     expect(view.market).toMatchObject({ country: 'US', language: 'en', currency: 'USD', link_template: MARKET.link_template, data_source: 'accounts/123/dataSources/1' });
-    expect((await loadState(swell)).full_sync).toEqual({ status: 'running', cursor: null, total: 0, done: 0, date_started: at(NOW + 60_000), date_finished: null });
-    expect((await loadAlarm(swell)).wake_at).toBe(at(NOW + 60_000));
+    // The job shows at once; the workflow takes it over and arms the courier page by page.
+    expect((await loadState(swell)).full_sync).toEqual({
+      status: 'running',
+      run_id: null,
+      cursor: null,
+      total: 0,
+      done: 0,
+      date_started: at(NOW + 60_000),
+      date_progress: at(NOW + 60_000),
+      date_finished: null,
+      error: null,
+    });
+    expect(started).toEqual([{ name: 'catalog-sync' }]);
+    expect((await loadAlarm(swell)).wake_at ?? null).toBeNull();
+  });
+
+  it('stays connected when the catalog sync cannot start: the hourly check starts it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { ctx, swell } = setup();
+    await check(ctx, CHECK());
+    const failing = { ...ctx, startWorkflow: async () => Promise.reject(new Error('Too many workflows')) };
+    await expect(activate(later(failing), MARKET)).resolves.toMatchObject({ connection: { status: 'connected' } });
+    expect((await loadState(swell)).full_sync).toMatchObject({ status: 'running', run_id: null });
+    expect(warn).toHaveBeenCalledWith('Catalog sync did not start: Too many workflows');
+  });
+
+  it('starts no catalog sync when nothing it depends on changed', async () => {
+    const { ctx, started } = setup();
+    await connect(ctx);
+    await connect(later(ctx));
+    expect(started).toEqual([{ name: 'catalog-sync' }]);
   });
 
   it('creates the data source and reads the quota before its one write', async () => {
@@ -288,15 +317,16 @@ describe('activate', () => {
     expect(collections['/sync-states']).toEqual([expect.objectContaining({ full_sync: expect.objectContaining({ status: 'running', cursor: null }) })]);
     expect(batchesOf(swell).flat().find((op) => op.method === 'post' && op.url === '/sync-states')?.data).toEqual({
       backoff: 0,
-      full_sync: { status: 'running', cursor: null, total: 0, done: 0, date_started: at(NOW), date_finished: null },
+      full_sync: { status: 'running', run_id: null, cursor: null, total: 0, done: 0, date_started: at(NOW), date_progress: at(NOW), date_finished: null, error: null },
       quota: { minute_limit: 300, daily_limit: 5000, date_checked: at(NOW) },
     });
   });
 
   it.each(['/sync-states', '/alarms'])('fails when Swell refuses its write to %s', async (path) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const { ctx, refuse } = setup();
+    const { ctx, swell, refuse } = setup();
     await check(ctx, CHECK());
+    await enqueue(swell, { productId: 'p1', kind: 'full' });
     refuse((method, url) => (method !== 'get' && url.startsWith(path) ? 'Permission denied' : null));
     await expect(activate(later(ctx), MARKET)).rejects.toThrow('Permission denied');
   });
@@ -435,7 +465,8 @@ describe('disconnect', () => {
     await swell.put(`/markets/${market.id}`, { data_source: 'accounts/123/dataSources/1' });
     google.dataSources.add('accounts/123/dataSources/1');
     await enqueue(swell, { productId: 'p1', kind: 'full' });
-    await saveState(swell, (await loadState(swell)).id, { not_before: new Date(NOW + 600_000).toISOString() });
+    await setAlarm(ctx, NOW + 15_000);
+    await saveState(swell, (await loadState(swell)).id, { backoff: 2, last_error: 'Google was down' });
     forget(swell);
 
     const view = await disconnect(ctx, true);
@@ -454,7 +485,7 @@ describe('disconnect', () => {
     expect((await loadMarkets(swell))[0].data_source).toBeNull();
     expect(await queueCount(swell)).toBe(0);
     expect((await loadState(swell)).full_sync).toBeNull();
-    expect((await loadState(swell)).not_before).toBeNull();
+    expect(await loadState(swell)).toMatchObject({ backoff: 0, last_error: null });
     expect((await loadAlarm(swell)).wake_at).toBeNull();
     expect((await connectionStatus(ctx)).connection.has_key).toBe(false);
   });
@@ -463,6 +494,7 @@ describe('disconnect', () => {
     const store = setup();
     await connect(store.ctx);
     for (let i = 0; i < size; i++) await enqueue(store.swell, { productId: `p${i}`, kind: 'full' });
+    await setAlarm(store.ctx, NOW + 15_000);
     forget(store.swell);
     return store;
   }

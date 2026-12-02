@@ -2,26 +2,28 @@
   "$schema": "https://json.swell.store/model.json",
   "collection": "sync-states",
   "label": "Google sync state",
-  "description": "The courier's running mark, back-off, catalog sync and status refresh jobs, status summary, account requirements and Merchant API quota. One record per store.",
+  "description": "How syncing with Google goes: the catalog sync and status checks in progress, the latest status summary, what Google asks of the account, and the account's request limits. One record per store.",
   "fields": {
-    "running_since": { "type": "date" },
-    "run_seq": { "type": "int", "default": 0, "description": "Bumped atomically by every run's mark: of runs that start together, only the one that gets the next number works" },
-    "not_before": { "type": "date", "description": "The courier works no earlier than this: back-off, pacing or the daily-quota pause. Earlier runs exit untouched." },
-    "backoff": { "type": "int", "default": 0 },
-    "last_error": { "type": "string" },
+    "backoff": { "type": "int", "default": 0, "description": "Failed sends to Google in a row: the next try waits longer after each" },
+    "last_error": { "type": "string", "description": "Why the last send to Google failed" },
     "full_sync": {
       "type": "object",
+      "description": "Sync all: the catalog going into the queue, page by page",
       "fields": {
         "status": { "type": "string", "enum": ["running", "done"] },
+        "run_id": { "type": "string", "description": "The workflow run that works it; a newer run takes it over" },
         "cursor": { "type": "string" },
         "total": { "type": "int" },
         "done": { "type": "int" },
         "date_started": { "type": "date" },
-        "date_finished": { "type": "date" }
+        "date_progress": { "type": "date", "description": "When its run last moved; a run quiet for an hour is restarted" },
+        "date_finished": { "type": "date" },
+        "error": { "type": "string", "description": "Why the run stopped before the end" }
       }
     },
     "quota": {
       "type": "object",
+      "description": "The account's request limits in the Merchant API, and the pause when the daily one is spent",
       "fields": {
         "minute_limit": { "type": "int" },
         "daily_limit": { "type": "int" },
@@ -31,8 +33,10 @@
     },
     "status_refresh": {
       "type": "object",
+      "description": "Refresh statuses: every product's status read from Google",
       "fields": {
         "status": { "type": "string", "enum": ["running", "done"] },
+        "run_id": { "type": "string", "description": "The workflow run that works it; a newer run takes it over" },
         "cursor": { "type": "string" },
         "checked": { "type": "int" },
         "requeued": { "type": "int" },
@@ -47,10 +51,25 @@
             "excluded": { "type": "int" }
           }
         },
-        "issues": { "type": "array", "value_type": "object", "description": "Issue tallies by code: severity, description, documentation, products and sample products" },
+        "issues": {
+          "type": "array",
+          "value_type": "object",
+          "description": "Issue tallies by code, with the first products found",
+          "fields": {
+              "code": { "type": "string" },
+              "attribute": { "type": "string" },
+              "severity": { "type": "string" },
+              "description": { "type": "string" },
+              "documentation": { "type": "string" },
+              "products": { "type": "int" },
+              "samples": { "type": "array", "value_type": "object", "fields": { "id": { "type": "string" }, "name": { "type": "string" } } }
+            }
+        },
         "date_started": { "type": "date" },
+        "date_progress": { "type": "date", "description": "When its run last moved, or means to after a wait; a run quiet for an hour past that is restarted" },
         "date_first_pass": { "type": "date", "description": "When the first pass came: the refresh's length counts from here" },
         "date_finished": { "type": "date" },
+        "error": { "type": "string", "description": "Why the run stopped before the end" },
         "duration_ms": { "type": "int", "description": "From the first pass to the end: the next refresh waits max(1 h, 3 × this)" },
         "stuck_cursor": { "type": "string", "description": "The cursor where passes stopped at a product whose status read failed" },
         "stuck_count": { "type": "int", "description": "Passes in a row that stopped there: after 3 the next pass skips the product as pending" }
@@ -58,6 +77,7 @@
     },
     "orphan_scan": {
       "type": "object",
+      "description": "The daily search for products left in Google after they were deleted in Swell",
       "fields": {
         "status": { "type": "string", "enum": ["running", "done"] },
         "page_token": { "type": "string" },
@@ -82,7 +102,19 @@
             "excluded": { "type": "int" }
           }
         },
-        "top_issues": { "type": "array", "value_type": "object" },
+        "top_issues": {
+          "type": "array",
+          "value_type": "object",
+          "fields": {
+              "code": { "type": "string" },
+              "attribute": { "type": "string" },
+              "severity": { "type": "string" },
+              "description": { "type": "string" },
+              "documentation": { "type": "string" },
+              "products": { "type": "int" },
+              "samples": { "type": "array", "value_type": "object", "fields": { "id": { "type": "string" }, "name": { "type": "string" } } }
+            }
+        },
         "date_refreshed": { "type": "date" }
       }
     },
@@ -90,7 +122,19 @@
       "type": "object",
       "description": "The account's requirements and issues, read when a status refresh finished",
       "fields": {
-        "reasons": { "type": "array", "value_type": "object" },
+        "reasons": {
+          "type": "array",
+          "value_type": "object",
+          "fields": {
+            "source": { "type": "string", "enum": ["requirement", "issue"] },
+            "program": { "type": "string" },
+            "code": { "type": "string" },
+            "title": { "type": "string" },
+            "action": { "type": "string" },
+            "documentation": { "type": "string" },
+            "countries": { "type": "array", "value_type": "string" }
+          }
+        },
         "date_checked": { "type": "date" }
       }
     }

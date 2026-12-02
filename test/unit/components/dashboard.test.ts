@@ -42,13 +42,27 @@ describe('dashboardModel', () => {
     expect(model.refreshedText).toBe('Statuses checked 5 minutes ago');
   });
 
-  it('a running catalog sync shows its progress with the total', () => {
-    const full_sync = { status: 'running' as const, done: 40, total: 120, date_started: '2026-10-16T11:00:00Z', date_finished: null };
-    const model = dashboardModel(view({ full_sync, queue: 7, refresh: { status: 'running', checked: 9, date_started: '2026-10-16T11:00:00Z', date_finished: null } }), NOW);
+  it('a running catalog sync shows how much of it is queued, with the total', () => {
+    const full_sync = { status: 'running' as const, done: 40, total: 120, date_started: '2026-10-16T11:00:00Z', date_finished: null, error: null };
+    const model = dashboardModel(view({ full_sync, queue: 7, refresh: { status: 'running', checked: 9, date_started: '2026-10-16T11:00:00Z', date_finished: null, error: null } }), NOW);
     expect(model.progress).toEqual([
-      { label: 'Sending the catalog', done: 40, total: 120 },
+      { label: 'Preparing the catalog', done: 40, total: 120 },
       { label: 'Checking statuses', done: 9, total: null },
     ]);
+  });
+
+  it('a run that stopped before the end says why and how to run it again', () => {
+    const run = { date_started: '2026-10-16T11:00:00Z', date_finished: '2026-10-16T11:30:00Z' };
+    const model = dashboardModel(
+      view({ full_sync: { ...run, status: 'done', done: 40, total: 120, error: 'Quota exceeded' }, refresh: { ...run, status: 'done', checked: 9, error: 'Token expired' } }),
+      NOW,
+    );
+    expect(model.stopped).toEqual([
+      "Catalog sync stopped: Quota exceeded. Run Sync all again from the app's actions.",
+      "Status check stopped: Token expired. Run Refresh statuses again from the app's actions.",
+    ]);
+    expect(model.progress).toEqual([]);
+    expect(dashboardModel(view({ full_sync: { ...run, status: 'done', done: 120, total: 120, error: null } }), NOW).stopped).toEqual([]);
   });
 
   it('a daily quota pause shows the resume time', () => {
@@ -56,29 +70,18 @@ describe('dashboardModel', () => {
     expect(model.banner).toEqual({ tone: 'info', text: "Google's daily limit is reached. Syncing resumes at 07:05 UTC." });
   });
 
-  it('a disconnected store can neither sync nor refresh', () => {
+  it('a disconnected store points to the Connection section', () => {
     const model = dashboardModel(view({ connection: { status: 'disconnected', merchant_id: null, last_error: null } }), NOW);
     expect(model.banner).toEqual({ tone: 'neutral', text: 'Connect Google Merchant Center in the Connection section.' });
-    expect(model.canSyncAll).toBe(false);
-    expect(model.canRefresh).toBe(false);
   });
 
-  it('a broken connection shows Google\'s refusal and blocks both actions', () => {
+  it('a broken connection shows Google\'s refusal', () => {
     const model = dashboardModel(view({ connection: { status: 'broken', merchant_id: '1', last_error: 'invalid_grant' } }), NOW);
     expect(model.banner).toEqual({ tone: 'bad', text: 'Google refused the connection: invalid_grant' });
-    expect(model.canSyncAll).toBe(false);
-    expect(model.canRefresh).toBe(false);
   });
 
   it('a courier error shows as a banner', () => {
     expect(dashboardModel(view({ last_error: 'timeout' }), NOW).banner).toEqual({ tone: 'bad', text: 'Last sync error: timeout' });
-  });
-
-  it('a running refresh cannot be refreshed again', () => {
-    const refresh = { status: 'running' as const, checked: 1, date_started: '2026-10-16T11:59:00Z', date_finished: null };
-    const model = dashboardModel(view({ refresh }), NOW);
-    expect(model.canRefresh).toBe(false);
-    expect(model.canSyncAll).toBe(true);
   });
 
   it('the queue is a text line with its count', () => {

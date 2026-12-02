@@ -76,6 +76,13 @@ describe('accountReasons', () => {
     expect(reason.action).toBe('Add your business address and a customer service contact in Merchant Center.');
   });
 
+  it('says of the initial review that it is Google’s to finish', () => {
+    const answer = { programs: [{ name: 'accounts/1/programs/free-listings', unmetRequirements: [{ title: 'COMPLETED_INITIAL_POLICY_REVIEW', affectedRegionCodes: ['US'] }] }] };
+    const [reason] = accountReasons(answer, {}, ['US']);
+    expect(reason.title).toBe('Google has not finished its first review of the account');
+    expect(reason.action).toMatch(/^Nothing to do here/);
+  });
+
   it('turns HAS_SUPPORT_CONTACT into plain English', () => {
     const answer = {
       programs: [

@@ -8,23 +8,30 @@ export interface SwellClient {
   delete(url: string, data?: object): Promise<any>;
 }
 
-/** Everything shared code needs from a function invocation. */
+/** Everything shared code needs from a function or workflow invocation. */
 export interface AppContext {
   swell: SwellClient;
   appId: string;
   storeUrl: string;
   fetch: typeof fetch;
   now: () => number;
+  /** Starts one of the app's workflows; absent inside a workflow, which cannot start another. */
+  startWorkflow?: (name: WorkflowName, params?: object) => Promise<{ id: string }>;
 }
 
-export function contextFrom(req: SwellRequest): AppContext {
+/** The app's workflows, by the file name they deploy under. */
+export type WorkflowName = 'catalog-sync' | 'status-refresh';
+
+export function contextFrom(req: SwellRequest | SwellWorkflowRequest): AppContext {
+  const workflows = 'workflows' in req.swell ? req.swell.workflows : null;
   return {
     swell: req.swell,
-    appId: req.appId,
-    storeUrl: req.store.url,
+    appId: req.appId!,
+    storeUrl: req.store.url ?? '',
     // Workers reject a detached global fetch, so call it through a closure.
     fetch: (input, init) => fetch(input, init),
     now: () => Date.now(),
+    ...(workflows ? { startWorkflow: (name: WorkflowName, params: object = {}) => workflows.create(name, params) } : {}),
   };
 }
 

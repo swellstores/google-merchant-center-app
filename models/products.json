@@ -19,7 +19,20 @@
     "input_ids": { "type": "array", "value_type": "string", "description": "Product inputs last sent, language~country~offerId" },
     "status": { "type": "string", "enum": ["approved", "partial", "pending", "disapproved", "not_sent", "excluded"] },
     "status_label": { "type": "string" },
-    "status_issues": { "type": "array", "value_type": "object" },
+    "status_issues": {
+      "type": "array",
+      "value_type": "object",
+      "fields": {
+        "code": { "type": "string" },
+        "severity": { "type": "string", "enum": ["disapproved", "demoted", "review", "info"] },
+        "description": { "type": "string" },
+        "detail": { "type": "string" },
+        "documentation": { "type": "string" },
+        "attribute": { "type": "string" },
+        "offers": { "type": "array", "value_type": "string" },
+        "countries": { "type": "array", "value_type": "string" }
+      }
+    },
     "status_hash": { "type": "string" },
     "attribute_options": { "type": "object", "description": "Google attribute → variant option id" },
     "needs_attributes": { "type": "bool", "description": "Shows the Variant attributes block: the product has variant options, Google asks for an attribute the tab provides, or an option is chosen." },

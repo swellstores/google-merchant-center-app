@@ -20,7 +20,7 @@ describe('product route', () => {
   it('refuses a component call without admin context', async () => {
     await expect(route.get(request('GET', { query: { id: PID }, context: null }).req)).rejects.toMatchObject({ status: 403 });
     await expect(route.get(request('GET', { query: { id: PID }, context: { ...ADMIN, surface: 'storefront' } }).req)).rejects.toMatchObject({ status: 403 });
-    await expect(route.post(request('POST', { data: { op: 'resend', id: PID }, context: { ...ADMIN, storeUser: null } }).req)).rejects.toMatchObject({ status: 403 });
+    await expect(route.get(request('GET', { query: { id: PID }, context: { ...ADMIN, storeUser: null } }).req)).rejects.toMatchObject({ status: 403 });
   });
 
   it('refuses the variants list without admin context', async () => {
@@ -52,10 +52,9 @@ describe('product route', () => {
     expect(view).toMatchObject({ app_id: 'google_merchant_center', markets: [{ country: 'US' }], defaults: { condition: 'new' } });
   });
 
-  it('queues a resend', async () => {
-    const { req, fake } = request('POST', { data: { op: 'resend', id: PID } });
-    expect(await route.post(req)).toEqual({ queued: true });
-    expect(fake.collections['/queue-items']).toHaveLength(1);
+  it('answers reads only: resending is an action now', () => {
+    expect(route.config.route).toMatchObject({ methods: ['get'] });
+    expect('post' in route).toBe(false);
   });
 
   it.each([undefined, '', 'short', 'g'.repeat(24), 'a'.repeat(25)])('answers the id %s with invalid_product', async (id) => {
@@ -65,12 +64,5 @@ describe('product route', () => {
     expect(await res.json()).toMatchObject({ error: { code: 'invalid_product' } });
     const variants = (await route.get(request('GET', { query: { ...query, view: 'variants' } }).req)) as Response;
     expect(await variants.json()).toMatchObject({ error: { code: 'invalid_product' } });
-    const post = (await route.post(request('POST', { data: { op: 'resend', id } }).req)) as Response;
-    expect(await post.json()).toMatchObject({ error: { code: 'invalid_product' } });
-  });
-
-  it('answers an unknown operation with 400', async () => {
-    const res = (await route.post(request('POST', { data: { op: 'explode', id: PID } }).req)) as Response;
-    expect(await res.json()).toMatchObject({ error: { code: 'unknown_op' } });
   });
 });

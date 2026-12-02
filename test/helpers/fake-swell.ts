@@ -163,12 +163,14 @@ export function createFakeSwell(init: FakeSwellInit = {}) {
       list.push(doc);
       return structuredClone(doc);
     },
-    put: async (url: string, patch: Doc) => {
+    put: async (url: string, { where, ...patch }: Doc) => {
       const parts = split(url);
       const list = parts?.id ? collections[parts.name] : undefined;
       if (!list) throw new Error(`unexpected PUT ${url}`);
       let doc = list.find((d) => d.id === parts!.id);
-      // Like the platform: a PUT to an id that does not exist creates the record.
+      // Like the platform: a PUT with `where` writes only while the record matches, and answers empty otherwise.
+      if (where && (!doc || !matches(doc, where))) return null;
+      // A PUT to an id that does not exist creates the record.
       if (!doc) list.push((doc = { ...record({}), id: parts!.id }));
       return structuredClone(applyPatch(doc, patch));
     },

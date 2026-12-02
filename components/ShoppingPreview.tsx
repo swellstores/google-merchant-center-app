@@ -3,38 +3,47 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { callRoute } from './lib/api';
 import { imageState, pickedCard, previewModel, type PreviewCard, type PreviewContext } from './lib/preview';
 import type { SwellProduct } from '../functions/lib/mapping/types';
-import { Button, Card, Notice, Pill, Root, Stack } from './lib/ui';
+import { click, Muted, Root, Stack } from './lib/ui';
 
-export const config = { description: 'How the product looks in Google Shopping' };
+export const config = { description: 'How the product looks in Google Shopping', ui: true };
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The kit has no image box: a fixed square that keeps the whole picture, as Google shows it. */
+const IMAGE_BOX = {
+  width: 96,
+  height: 96,
+  flex: 'none',
+  border: 'var(--swell-border-width) solid var(--swell-color-border)',
+  borderRadius: 'var(--swell-border-radius)',
+};
 
 function Offer({ card, failed, onImageError }: { card: PreviewCard; failed: boolean; onImageError: (url: string) => void }) {
   const state = failed ? 'failed' : card.image ? 'image' : 'missing';
   return (
-    <div class="gmc-row">
+    <div class="gmc-media">
       {state === 'image' ? (
-        <img src={card.image!} alt="" width={96} height={96} onError={() => onImageError(card.image!)} style={{ objectFit: 'contain', flex: 'none', borderRadius: 6, border: '1px solid var(--border)', background: '#fff' }} />
+        <img src={card.image!} alt="" width={96} height={96} onError={() => onImageError(card.image!)} style={{ ...IMAGE_BOX, objectFit: 'contain', background: 'var(--swell-color-background)' }} />
       ) : (
-        <div class="gmc-muted" style={{ width: 96, height: 96, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--subtle)', border: '1px solid var(--border)', borderRadius: 6 }}>
-          No image
+        <div style={{ ...IMAGE_BOX, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--swell-color-secondary-background)' }}>
+          <Muted>No image</Muted>
         </div>
       )}
-      <div class="gmc-body">
-        <strong>{card.title}</strong>
-        <div class="gmc-actions">
-          {card.salePrice ? (
-            <>
-              <strong>{card.salePrice}</strong>
-              <s class="gmc-muted">{card.price}</s>
-            </>
-          ) : (
-            <strong>{card.price}</strong>
+      <Stack gap={8}>
+        <swell-text type="strong">{card.title}</swell-text>
+        <div class="gmc-row">
+          <swell-text type="strong">{card.salePrice ?? card.price}</swell-text>
+          {card.salePrice && (
+            <Muted>
+              <s>{card.price}</s>
+            </Muted>
           )}
         </div>
-        <Pill tone={card.availability === 'In stock' ? 'ok' : 'bad'}>{card.availability}</Pill>
-        <span class="gmc-muted">{card.host}</span>
-      </div>
+        <div>
+          <swell-badge type={card.availability === 'In stock' ? 'success' : 'danger'}>{card.availability}</swell-badge>
+        </div>
+        <Muted>{card.host}</Muted>
+      </Stack>
     </div>
   );
 }
@@ -47,22 +56,22 @@ function MarketCard({ cards }: { cards: PreviewCard[] }) {
   // No outer card: it sits beside the status in a row; only the product itself is boxed, as in Google
   return (
     <Stack gap={12}>
-      <div class="gmc-actions">
-        <strong>{card.heading}</strong>
+      <div class="gmc-row">
+        <swell-text type="strong">{card.heading}</swell-text>
         {cards.length > 1 && (
-          <select class="gmc-input" style={{ width: 'auto' }} aria-label={`Variant for ${card.heading}`} value={card.offerId} onChange={(e) => setPicked((e.currentTarget as HTMLSelectElement).value)}>
+          <swell-select size="small" aria-label={`Variant for ${card.heading}`} value={card.offerId} onchange={(e) => setPicked(e.target.value)}>
             {cards.map((c) => (
-              <option key={c.offerId} value={c.offerId}>
+              <swell-select-option key={c.offerId} value={c.offerId}>
                 {c.variant ?? c.title}
-              </option>
+              </swell-select-option>
             ))}
-          </select>
+          </swell-select>
         )}
       </div>
-      <Card>
+      <swell-card>
         <Offer card={card} failed={failed} onImageError={(url) => setFailedUrls((previous) => new Set(previous).add(url))} />
-      </Card>
-      {failed && <Notice tone="bad">This image did not load. Google cannot use it either: upload it again or choose another image.</Notice>}
+      </swell-card>
+      {failed && <swell-status type="danger">This image did not load. Google cannot use it either: upload it again or choose another image.</swell-status>}
     </Stack>
   );
 }
@@ -90,17 +99,13 @@ export default function ShoppingPreview(props: ComponentProps) {
       <Root>
         {error ? (
           <>
-            <Notice tone="bad">{error}</Notice>
-            <div class="gmc-actions">
-              <Button kind="text" onClick={() => setAttempt((n) => n + 1)}>
-                Try again
-              </Button>
+            <swell-status type="danger">{error}</swell-status>
+            <div>
+              <swell-link {...click(() => setAttempt((n) => n + 1))}>Try again</swell-link>
             </div>
           </>
         ) : (
-          <span class="gmc-muted" role="status">
-            Loading the preview…
-          </span>
+          <Muted role="status">Loading the preview…</Muted>
         )}
       </Root>
     );
@@ -110,7 +115,7 @@ export default function ShoppingPreview(props: ComponentProps) {
   if (!record) {
     return (
       <Root>
-        <span class="gmc-muted">The preview appears once the product has a name and a price.</span>
+        <Muted>The preview appears once the product has a name and a price.</Muted>
       </Root>
     );
   }
@@ -120,7 +125,7 @@ export default function ShoppingPreview(props: ComponentProps) {
   if ('skipped' in model) {
     return (
       <Root>
-        <Notice tone="neutral">{model.skipped}</Notice>
+        <swell-status appearance="quiet">{model.skipped}</swell-status>
       </Root>
     );
   }
@@ -128,7 +133,7 @@ export default function ShoppingPreview(props: ComponentProps) {
   if (!model.cards.length) {
     return (
       <Root>
-        <Notice tone="info">Add a market on the Google settings page to see the preview.</Notice>
+        <swell-status>Add a market on the Google settings page to see the preview.</swell-status>
       </Root>
     );
   }

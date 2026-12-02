@@ -37,16 +37,12 @@ export interface PreviewContext {
   defaults: { condition: 'new' };
 }
 
-export const MAX_ANSWER_BYTES = 70_000;
-
 const PRODUCT_ID = /^[0-9a-f]{24}$/;
 
 export function productIdOf(value: unknown): string {
   if (typeof value !== 'string' || !PRODUCT_ID.test(value)) throw new AppError('invalid_product', 'The product id is missing or invalid');
   return value;
 }
-
-const bytesOf = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 
 function variantNames(product: SwellProduct): Map<string, string> {
   const list: SwellVariant[] = Array.isArray(product.variants) ? product.variants : (product.variants?.results ?? []);
@@ -79,22 +75,6 @@ function offerView(answer: OfferAnswer, markets: Market[], names: Map<string, st
     issues: groupIssues([answer]),
     expires: (answer.found && answer.status?.googleExpirationDate) || null,
   };
-}
-
-/** The issues' details go first, then the offers that do not fit; the cut ones are counted in `more`. */
-function fitted(view: ProductStatusView): ProductStatusView {
-  if (!view.live || bytesOf(view) <= MAX_ANSWER_BYTES) return view;
-  const offers = view.live.offers.map((o) => ({ ...o, issues: o.issues.map(({ detail: _detail, ...issue }) => issue) }));
-  const lean = { ...view, live: { ...view.live, offers } };
-  if (bytesOf(lean) <= MAX_ANSWER_BYTES) return lean;
-  let room = MAX_ANSWER_BYTES - bytesOf({ ...lean, live: { ...lean.live, offers: [] } });
-  const kept: OfferView[] = [];
-  for (const offer of offers) {
-    room -= bytesOf(offer) + 1;
-    if (room < 0) break;
-    kept.push(offer);
-  }
-  return { ...lean, live: { ...lean.live, offers: kept, more: lean.live.more + offers.length - kept.length } };
 }
 
 async function liveOffers(ctx: AppContext, connection: Connection, markets: Market[], product: SwellProduct, inputIds: string[]) {
@@ -136,7 +116,7 @@ export async function productStatusView(ctx: AppContext, productId: string, live
     if (!(error instanceof GoogleApiError || error instanceof AppError)) throw error;
     view.live_error = error.message;
   }
-  return fitted(view);
+  return view;
 }
 
 export async function previewContext(ctx: AppContext): Promise<PreviewContext> {
@@ -148,7 +128,9 @@ export async function previewContext(ctx: AppContext): Promise<PreviewContext> {
   };
 }
 
-export async function resendProduct(ctx: AppContext, productId: string): Promise<{ queued: true }> {
-  await queueChange(ctx, { productId, kind: 'full' });
-  return { queued: true };
+/** Queues the product to be sent again; refused while the store is not connected. */
+export async function resendProduct(ctx: AppContext, productId: string): Promise<void> {
+  if (!(await queueChange(ctx, { productId, kind: 'full' }))) {
+    throw new AppError('not_connected', 'Google Merchant Center is not connected. Connect it in the app’s settings first.', 409);
+  }
 }

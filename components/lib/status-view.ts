@@ -64,7 +64,6 @@ export interface StatusPanelModel {
   hidden: string | null;
   /** Stored issues when there is no live answer */
   issues: StatusIssue[];
-  canResend: boolean;
 }
 
 const STATUSES: Record<StatusValue, { tone: Tone; text: string }> = {
@@ -162,14 +161,25 @@ export function statusPanelModel(view: ProductStatusView, now: number): StatusPa
     checked: live && view.live ? checkedText(view.live.checked_at, now) : null,
     note: noteOf(view),
     refusal: view.stored.sync_state === 'error' && view.stored.sync_error && view.stored.status !== 'not_sent' ? `Google refused part of this product: ${view.stored.sync_error}` : null,
-    lastSent: sentDay ? `Last sent to Google ${sentDay}` : null,
+    // A skipped product's date is when it was last looked at, not sent
+    lastSent: sentDay && view.stored.sync_state !== 'skipped' ? `Last sent to Google ${sentDay}` : null,
     markets: [...markets.values()],
     summaries: [...byMarket].map(([market, group]) => ({ heading: marketHeading(market), ...summaryOf(group) })),
     accountNote: view.connected && view.account_waiting && headlineStatus === 'pending' ? "Google waits for your account details before reviewing products. See the app's Overview." : null,
     hidden: excluded ? 'Turn off “Hide from Google” above to list it again.' : null,
     issues: live ? [] : (view.stored.status_issues ?? []),
-    canResend: view.connected && !excluded,
   };
+}
+
+/**
+ * What the panel says in place of the status while the form's "Hide from Google" differs from what the status
+ * was read for: Google follows within minutes of the save, and the panel reads the status once.
+ */
+export function hideChange(view: ProductStatusView, hiddenInForm: boolean): string | null {
+  if (hiddenInForm === (view.stored.status === 'excluded')) return null;
+  return hiddenInForm
+    ? '“Hide from Google” is on. Google removes the product within minutes of the save.'
+    : '“Hide from Google” is off. Google gets the product within a minute of the save.';
 }
 
 export const issueSeverity = (severity: StatusIssue['severity']) => SEVERITIES[severity];

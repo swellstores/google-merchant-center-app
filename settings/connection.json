@@ -2,7 +2,30 @@
   "$schema": "https://json.swell.store/setting.json",
   "label": "Google Merchant Center",
   "description": "Connect your Merchant Center account. Your products are listed in Google Shopping and free listings and kept up to date.",
+  "position": 1,
   "fields": [
     { "id": "connection", "type": "component", "component": "GoogleConnect", "label": "Connection" }
+  ],
+  "actions": [
+    {
+      "id": "disconnect",
+      "label": "Disconnect Google",
+      "function": "disconnect",
+      "loading_label": "Disconnecting…",
+      "modal": {
+        "title": "Disconnect Google Merchant Center?",
+        "description": "Products stop syncing and the key is removed from Swell. You can connect again at any time.",
+        "submit_label": "Disconnect",
+        "fields": [
+          {
+            "id": "remove_products",
+            "type": "toggle",
+            "label": "Also remove the products from Google",
+            "default": true,
+            "hint": "Google removes them within a few hours. Leave off to keep them listed until they expire."
+          }
+        ]
+      }
+    }
   ]
 }

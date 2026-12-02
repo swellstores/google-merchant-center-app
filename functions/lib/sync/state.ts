@@ -4,13 +4,24 @@ import type { StatusRefreshJob, StatusSummary } from '../status/refresh';
 import type { BatchOp } from '../swell-batch';
 import { iso } from '../time';
 
-export interface FullSyncJob {
+/** What a job run by a workflow shares: the run that owns it, and when it last moved. */
+export interface WorkflowJob {
   status: 'running' | 'done';
+  /** The workflow run that works the job; a newer run takes it over and the older one stops */
+  run_id?: string | null;
+  date_started: string;
+  /** When the run last wrote its progress: a running job that has not moved for long lost its run */
+  date_progress?: string | null;
+  date_finished?: string | null;
+  /** Why the run stopped before the end */
+  error?: string | null;
+}
+
+/** The catalog going into the queue, page by page: `done` products queued of `total`. */
+export interface FullSyncJob extends WorkflowJob {
   cursor: string | null;
   total: number;
   done: number;
-  date_started: string;
-  date_finished?: string | null;
 }
 
 export interface QuotaInfo {
@@ -27,10 +38,7 @@ export interface AccountCheck {
 
 export interface SyncState {
   id: string;
-  running_since?: string | null;
-  /** Bumped by each run's mark with `$inc`: the run lock */
-  run_seq?: number;
-  not_before?: string | null;
+  /** Failed courier runs in a row */
   backoff?: number;
   last_error?: string | null;
   full_sync?: FullSyncJob | null;
@@ -58,21 +66,33 @@ const plain = (patch: Record<string, unknown>) =>
 /**
  * A patch of the state, creating the record when there is none yet. Objects
  * (`full_sync`, `quota`) are replaced whole with `{ $set: … }` so cleared
- * fields really clear; counters go up with a top-level `$inc`, which counts
- * from 0 on a create.
+ * fields really clear.
  */
 export function stateWrite(id: string | null | undefined, patch: Record<string, unknown>): BatchOp {
   if (id) return { method: 'put', url: `${COLLECTION}/${id}`, data: patch };
-  const { $inc, ...rest } = patch as { $inc?: Record<string, number> };
-  return { method: 'post', url: COLLECTION, data: { backoff: 0, ...plain(rest), ...$inc } };
+  return { method: 'post', url: COLLECTION, data: { backoff: 0, ...plain(patch) } };
 }
 
-/** A catalog sync from the first product; the first page fills in `total`. */
-export const newFullSyncJob = (now: number): FullSyncJob => ({
+/**
+ * A patch of a job's state that lands only while `runId` still owns the job:
+ * Swell answers empty, and writes nothing, once a newer run took it over or a
+ * disconnect cleared it.
+ */
+export const ownedStateWrite = (id: string, job: 'full_sync' | 'status_refresh', runId: string, patch: Record<string, unknown>): BatchOp => ({
+  method: 'put',
+  url: `${COLLECTION}/${id}`,
+  data: { where: { [`${job}.run_id`]: runId }, ...patch },
+});
+
+/** A catalog sync from the first product, owned by `runId`; the first page fills in `total`. */
+export const newFullSyncJob = (now: number, runId: string | null = null): FullSyncJob => ({
   status: 'running',
+  run_id: runId,
   cursor: null,
   total: 0,
   done: 0,
   date_started: iso(now),
+  date_progress: iso(now),
   date_finished: null,
+  error: null,
 });

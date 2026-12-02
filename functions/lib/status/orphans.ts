@@ -3,7 +3,7 @@ import { listProducts, productInputId } from '../google/merchant';
 import type { GoogleFields, SwellProduct } from '../mapping/types';
 import { listOf, SWELL_WAVE, type BatchOp } from '../swell-batch';
 import type { DeliveryEnv } from '../sync/deliver';
-import type { PassResult } from '../sync/full-sync';
+import type { PassResult } from './refresh';
 import { enqueueWrite, type QueuePlan } from '../sync/queue';
 import { iso } from '../time';
 

@@ -16,8 +16,8 @@ export const alarmRead: BatchOp = { method: 'get', url: COLLECTION, data: FIRST 
 
 /**
  * The write that moves the alarm to `at` (`null`: nothing to do), creating the
- * record when there is none. Writing `wake_at` re-schedules the courier, and a
- * write that leaves it unchanged runs the courier at once, so none is made.
+ * record when there is none. The courier keeps one pending run, at `wake_at`:
+ * a new time moves it and `null` cancels it.
  */
 export function alarmWrite(alarm: Alarm | null, at: number | null): BatchOp | null {
   const wakeAt = at === null ? null : iso(at);
@@ -29,13 +29,13 @@ export function alarmWrite(alarm: Alarm | null, at: number | null): BatchOp | nu
 export const ARM_MARGIN_MS = 2000;
 
 /**
- * The write that makes sure the courier runs within `delayMs`, or null. An
- * alarm that rings sooner is kept; one in the past or about to ring is
- * replaced, because its run may be over or may miss the change. A new value
- * only adds a run: the platform cancels none.
+ * The write that makes sure the courier comes for a change, or null. A run
+ * already set for later is kept, a back-off or the daily-quota pause
+ * included: it takes every item queued by then. An alarm that is clear, past
+ * or about to ring moves to `delayMs` from now.
  */
 export function armWrite(alarm: Alarm | null, now: number, delayMs: number): BatchOp | null {
   const current = alarm?.wake_at ? Date.parse(alarm.wake_at) : null;
-  if (current !== null && current > now + ARM_MARGIN_MS && current <= now + delayMs) return null;
+  if (current !== null && current > now + ARM_MARGIN_MS) return null;
   return alarmWrite(alarm, now + delayMs);
 }

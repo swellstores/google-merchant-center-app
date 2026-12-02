@@ -1,11 +1,11 @@
 import { contextFrom } from './lib/context';
-import { runCourier } from './lib/sync/courier';
+import { runHourly } from './lib/sync/hourly';
 
 export const config: SwellConfig = {
-  description: 'Start due status checks and keep the courier going',
+  description: 'Start due status checks, and restart a sync or check whose run was lost',
   cron: { schedule: '0 * * * *' },
 };
 
 export default async function (req: SwellRequest) {
-  await runCourier(contextFrom(req), { trigger: 'hourly' });
+  await runHourly(contextFrom(req));
 }

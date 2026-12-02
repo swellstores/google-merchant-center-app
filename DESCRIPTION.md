@@ -10,7 +10,7 @@ In your Swell dashboard, **Apps → Google Merchant Center → Settings** (Conne
 
 - Every active product and variant is sent to Google, with its price, images and availability.
 - Changes to a product, a variant or the stock follow within minutes.
-- **Sync all** sends the whole catalog again whenever you want.
+- **Sync all products** sends the whole catalog again whenever you want.
 - Hide any product from Google with one switch.
 
 ## See what Google says

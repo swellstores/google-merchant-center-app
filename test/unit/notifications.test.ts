@@ -15,10 +15,10 @@ describe('connection-broken notification', () => {
     expect(broken.admin).toBe(true);
   });
 
-  it('links to the apps in the admin, not the storefront', () => {
-    // `store.admin_url` is the store's admin host; the admin itself lives under /admin.
-    expect(template).toContain('href="{{ store.admin_url }}/admin/apps"');
+  it('links to the app’s settings in the dashboard, not the storefront', () => {
+    // `app.admin_url` is the app's page in the environment the email is sent from.
+    expect(template).toContain('href="{{ app.admin_url }}?tab=settings"');
     expect(template).not.toContain('store.url');
-    expect(template).toContain('Open <strong>Apps &rarr; Google Merchant Center &rarr; Settings</strong> in your Swell dashboard.');
+    expect(template).not.toContain('store.admin_url');
   });
 });

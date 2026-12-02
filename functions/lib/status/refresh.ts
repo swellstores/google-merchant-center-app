@@ -5,7 +5,7 @@ import { showsAttributes } from '../mapping/attributes';
 import type { GoogleFields, SwellProduct } from '../mapping/types';
 import { listOf, SWELL_WAVE, type BatchOp } from '../swell-batch';
 import type { DeliveryEnv } from '../sync/deliver';
-import type { PassResult } from '../sync/full-sync';
+import type { WorkflowJob } from '../sync/state';
 import { enqueueWrite } from '../sync/queue';
 import { iso } from '../time';
 import {
@@ -41,22 +41,29 @@ export interface IssueTally {
   samples: { id: string; name: string }[];
 }
 
-export interface StatusRefreshJob {
-  status: 'running' | 'done';
+export interface StatusRefreshJob extends WorkflowJob {
   cursor: string | null;
   checked: number;
   /** Products queued to be sent again */
   requeued: number;
   counters: StatusCounters;
   issues: IssueTally[];
-  date_started: string;
   /** When the first pass came: the refresh's length counts from here, not from its wait behind other work */
   date_first_pass?: string | null;
-  date_finished?: string | null;
   duration_ms?: number | null;
   /** The cursor where passes stopped at a failed status read, and how many passes in a row */
   stuck_cursor?: string | null;
   stuck_count?: number;
+}
+
+/** What one pass of a cursor job did. */
+export interface PassResult<J> {
+  job: J;
+  sentOps: number;
+  failure?: GoogleApiError;
+  progressed: boolean;
+  /** The answers to the caller's `reads` */
+  answers: unknown[];
 }
 
 export interface StatusSummary {
@@ -78,17 +85,20 @@ export const MAX_SAMPLES = 3;
 /** Passes in a row stopped by one product's failed status read, after which the next pass skips it as pending. */
 export const STUCK_PASSES = 3;
 
-export function newStatusRefreshJob(now: number): StatusRefreshJob {
+export function newStatusRefreshJob(now: number, runId: string | null = null): StatusRefreshJob {
   return {
     status: 'running',
+    run_id: runId,
     cursor: null,
     checked: 0,
     requeued: 0,
     counters: { approved: 0, partial: 0, pending: 0, disapproved: 0, not_sent: 0, excluded: 0 },
     issues: [],
     date_started: iso(now),
+    date_progress: iso(now),
     date_first_pass: null,
     date_finished: null,
+    error: null,
     duration_ms: null,
     stuck_cursor: null,
     stuck_count: 0,

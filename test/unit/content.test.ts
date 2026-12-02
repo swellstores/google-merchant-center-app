@@ -42,6 +42,7 @@ const hints: Record<string, string> = {
   gender:
     'Only for clothing and accessories: who the product is for. Google requires it for them.',
   status_panel: 'What Google says about this product right now.',
+  resend: 'Sends the product to Google again. Saving the product does this too.',
   preview: 'How the product can look in Google Shopping, from the unsaved form.',
 };
 
@@ -59,6 +60,7 @@ describe('products content, Google tab', () => {
       'identifiers',
       'attribute_options',
       ['status_panel', 'preview'],
+      'resend',
     ]);
     for (const i of [1, 3, 8]) expect(tab.fields[i].type).toBe('field_row');
     expect(flatten(tab.fields).some((f) => f.type === 'field_group')).toBe(false);
@@ -145,6 +147,10 @@ describe('products content, Google tab', () => {
       expect(byId(id).conditions, id).toEqual({ no_identifiers: { $ne: true } });
     }
     const conditioned = tabFields.filter((f) => resolve(f).conditions).map((f) => f.id);
-    expect(conditioned).toEqual(['mpn', 'identifiers', 'attribute_options']);
+    expect(conditioned).toEqual(['mpn', 'identifiers', 'attribute_options', 'resend']);
+  });
+
+  it('resends with an action, not a component button, and only while the product is not hidden', () => {
+    expect(byId('resend')).toMatchObject({ type: 'action', function: 'resend-product', conditions: { excluded: { $ne: true } } });
   });
 });

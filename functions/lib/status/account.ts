@@ -38,6 +38,10 @@ const KNOWN: Record<string, { title: string; action: string }> = {
     title: 'No shipping settings',
     action: 'Add shipping settings in Merchant Center.',
   },
+  COMPLETED_INITIAL_POLICY_REVIEW: {
+    title: 'Google has not finished its first review of the account',
+    action: 'Nothing to do here: Google reviews a new account once the details above are complete. It can take a few days.',
+  },
 };
 
 type Json = Record<string, unknown>;

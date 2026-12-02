@@ -129,6 +129,15 @@
                   "hint": "How the product can look in Google Shopping, from the unsaved form."
                 }
               ]
+            },
+            {
+              "id": "resend",
+              "type": "action",
+              "label": "Resend to Google",
+              "function": "resend-product",
+              "loading_label": "Queuing…",
+              "hint": "Sends the product to Google again. Saving the product does this too.",
+              "conditions": { "excluded": { "$ne": true } }
             }
           ]
         }

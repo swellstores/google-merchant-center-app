@@ -1,5 +1,5 @@
 import { errorResponse, requireAdmin } from './lib/admin';
-import { activate, check, connectionStatus, disconnect } from './lib/connection/connect';
+import { activate, check, connectionStatus } from './lib/connection/connect';
 import { AppError, contextFrom } from './lib/context';
 
 export const config: SwellConfig = {
@@ -31,7 +31,6 @@ export async function post(req: SwellRequest) {
     if (body.op === 'activate') {
       return await activate(ctx, { country: text(body.country) ?? '', link_template: text(body.link_template) ?? '' });
     }
-    if (body.op === 'disconnect') return await disconnect(ctx, body.remove_products === true);
     throw new AppError('unknown_op', 'Unknown operation');
   } catch (error) {
     return errorResponse(error);

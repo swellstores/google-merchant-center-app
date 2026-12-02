@@ -5,19 +5,34 @@ import { checkThenActivate, type Phase, type StatusView } from './lib/connect-fl
 import { COUNTRIES } from './lib/countries';
 import { keyStepView, NO_KEY, offerKey, replaceKey, type KeyState } from './lib/key-step';
 import { type CheckResult as Check, stepStates } from './lib/steps';
-import { Button, Card, ExternalLink, Label, Modal, Notice, Pill, Root, Step } from './lib/ui';
+import { badge } from './lib/tone';
+import { click, ExternalLink, Muted, Root, Stack, Step } from './lib/ui';
 
-export const config = { description: 'Connect the store to Google Merchant Center with a service account key' };
+export const config = { description: 'Connect the store to Google Merchant Center with a service account key', ui: true };
+
+/** The kit has no file drop zone, fact list or two-column form: these are the only styles of their own. */
+const CSS = `
+.gmc-grid { display: grid; grid-template-columns: 1fr; gap: 12px; align-items: start; }
+.gmc-grid > .full { grid-column: 1 / -1; }
+@container (min-width: 560px) { .gmc-grid { grid-template-columns: 1fr 1fr; } }
+.gmc-drop { position: relative; display: flex; align-items: center; justify-content: center; text-align: center; padding: 20px 16px; cursor: pointer;
+  border: 2px dashed var(--swell-field-color-border); border-radius: var(--swell-border-radius); color: var(--swell-color-muted); }
+.gmc-drop:hover, .gmc-drop.over { border-color: var(--swell-color-accent); }
+.gmc-drop:focus-within { outline: var(--swell-focus-width) solid var(--swell-focus-color); outline-offset: var(--swell-focus-offset); }
+.gmc-drop input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip-path: inset(50%); }
+.gmc-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; }
+.gmc-facts dt { color: var(--swell-color-muted); }
+.gmc-facts dd { margin: 0; min-width: 0; }
+.gmc-ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+`;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const countryName = (code: string) => COUNTRIES.find(([c]) => c === code)?.[1] ?? code;
 
-const value = (event: Event) => (event.currentTarget as HTMLInputElement).value;
-
 export default function GoogleConnect(props: ComponentProps) {
   const [view, setView] = useState<StatusView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<Phase | 'disconnecting' | null>(null);
+  const [busy, setBusy] = useState<Phase | null>(null);
   const [key, setKey] = useState<KeyState>(NO_KEY);
   const [draft, setDraft] = useState('');
   const [merchantId, setMerchantId] = useState('');
@@ -26,10 +41,7 @@ export default function GoogleConnect(props: ComponentProps) {
   const [checks, setChecks] = useState<Check[]>([]);
   const [allOk, setAllOk] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [changingCountry, setChangingCountry] = useState(false);
-  const [removeProducts, setRemoveProducts] = useState(true);
-  const emailRef = useRef<HTMLInputElement>(null);
+  const emailField = useRef<HTMLElement | null>(null);
 
   function load() {
     setError(null);
@@ -71,38 +83,12 @@ export default function GoogleConnect(props: ComponentProps) {
     }
   }
 
-  function requestConnect() {
-    if (view?.connection.status === 'connected' && view.market && country !== view.market.country) setChangingCountry(true);
-    else connect();
-  }
-
-  function changeCountry() {
-    setChangingCountry(false);
-    connect();
-  }
-
-  async function disconnect() {
-    setBusy('disconnecting');
-    setError(null);
-    try {
-      const next = await callRoute<StatusView>(props.fetch, 'connection', { op: 'disconnect', remove_products: removeProducts });
-      setView(next);
-      setChecks([]);
-      setAllOk(false);
-      setConfirming(false);
-    } catch (e) {
-      setError(messageOf(e));
-    } finally {
-      setBusy(null);
-    }
-  }
-
   async function copyEmail() {
     try {
       await navigator.clipboard.writeText(email ?? '');
     } catch {
       // The admin's iframe may not allow the clipboard: select the text instead.
-      emailRef.current?.select();
+      emailField.current?.querySelector('input')?.select();
     }
   }
 
@@ -136,62 +122,69 @@ export default function GoogleConnect(props: ComponentProps) {
   }
 
   if (!view) {
-    if (!error) return <Root>Loading…</Root>;
     return (
       <Root>
-        <Notice tone="bad">{error}</Notice>
-        <div>
-          <Button onClick={load}>Retry</Button>
-        </div>
+        {error ? (
+          <>
+            <swell-status type="danger">{error}</swell-status>
+            <div>
+              <swell-button {...click(load)}>Retry</swell-button>
+            </div>
+          </>
+        ) : (
+          <Muted role="status">Loading…</Muted>
+        )}
       </Root>
     );
   }
 
   const status = view.connection.status;
   const connected = status === 'connected';
+  const market = view.market;
+  const changingCountry = connected && market !== null && country !== market.country;
   const failedCheck = checks.some((check) => !check.ok);
   const states = stepStates(checks, allOk);
   const keyView = keyStepView(key, view.connection.has_key);
-  const replaceButton = keyView.replace && (
-    <Button kind="text" onClick={() => setKey(replaceKey)}>
+  const replaceLink = keyView.replace && (
+    <swell-link appearance="plain" {...click(() => setKey(replaceKey))}>
       {keyView.replace}
-    </Button>
+    </swell-link>
   );
 
   const guide = (
-    <div class="gmc-steps">
+    <Stack gap={12}>
       <Step number={1} title="Google Cloud project" {...states.project}>
-        <span class="gmc-muted">Create a project and enable the Merchant API in it.</span>
-        <div class="gmc-links">
+        <Muted>Create a project and enable the Merchant API in it.</Muted>
+        <div class="gmc-row">
           <ExternalLink href="https://console.cloud.google.com/projectcreate">Create project</ExternalLink>
           <ExternalLink href="https://console.cloud.google.com/apis/library/merchantapi.googleapis.com">Enable Merchant API</ExternalLink>
         </div>
       </Step>
 
       <Step number={2} title="Service account key" {...states.key}>
-        <span class="gmc-muted">Create a service account and add a JSON key under Keys.</span>
-        <div class="gmc-links">
+        <Muted>Create a service account and add a JSON key under Keys.</Muted>
+        <div class="gmc-row">
           <ExternalLink href="https://console.cloud.google.com/iam-admin/serviceaccounts">Service accounts</ExternalLink>
         </div>
         {keyView.chip && (
-          <div class="gmc-actions">
-            <Pill tone="ok">{keyView.chip}</Pill>
-            {replaceButton}
-            <Button kind="danger-text" onClick={() => setKey(NO_KEY)}>
+          <div class="gmc-row">
+            <swell-badge type="success">{keyView.chip}</swell-badge>
+            {replaceLink}
+            <swell-link appearance="plain" variant="destructive" {...click(() => setKey(NO_KEY))}>
               Remove
-            </Button>
+            </swell-link>
           </div>
         )}
         {keyView.stored && (
-          <div class="gmc-actions">
-            <span class="gmc-muted">A key is stored.</span>
-            {replaceButton}
+          <div class="gmc-row">
+            <Muted>A key is stored.</Muted>
+            {replaceLink}
           </div>
         )}
         {keyView.inputs && (
           <>
             <label
-              class={`gmc-drop${dragging ? ' over' : ''}`}
+              class={dragging ? 'gmc-drop over' : 'gmc-drop'}
               onDragOver={(event) => {
                 event.preventDefault();
                 setDragging(true);
@@ -202,122 +195,148 @@ export default function GoogleConnect(props: ComponentProps) {
               <input type="file" accept="application/json,.json" onChange={chooseFile} />
               Drop the JSON key here, or click to choose a file
             </label>
-            <details>
-              <summary>Paste the key instead</summary>
-              <textarea
-                class="gmc-input"
-                rows={3}
-                aria-label="Service account key (JSON)"
-                value={draft}
-                placeholder='{"type": "service_account", …}'
-                onInput={(event) => pasteKey(value(event))}
-                style={{ marginTop: 8, fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: 12 }}
-              />
-            </details>
+            <swell-disclosure toggle>
+              <swell-link slot="trigger" appearance="plain">
+                Paste the key instead
+              </swell-link>
+              <div style={{ paddingTop: 8 }}>
+                <swell-textarea
+                  label="Service account key (JSON)"
+                  rows={3}
+                  value={draft}
+                  placeholder='{"type": "service_account", …}'
+                  oninput={(event) => pasteKey(event.target.value)}
+                />
+              </div>
+            </swell-disclosure>
           </>
         )}
-        {key.error && <Notice tone="bad">{key.error}</Notice>}
+        {key.error && <swell-status type="danger">{key.error}</swell-status>}
       </Step>
 
       <Step number={3} title="Merchant Center access" {...states.access}>
-        <span class="gmc-muted">
+        <Muted>
           Verify and claim your website (Settings → Business info → Website), then add the service account in Settings → People and access with Admin access.
-        </span>
-        <span class="gmc-muted">Set up shipping in Products & store → Shipping and returns; without it Google disapproves every product.</span>
-        <div class="gmc-links">
+        </Muted>
+        <Muted>Set up shipping in Products & store → Shipping and returns; without it Google disapproves every product.</Muted>
+        <div class="gmc-row">
           <ExternalLink href="https://merchants.google.com/">Merchant Center</ExternalLink>
         </div>
         {email && (
-          <Label text="Service account email">
-            <div class="gmc-actions">
-              <input ref={emailRef} class="gmc-input" style={{ flex: 1, width: 'auto' }} readOnly value={email} onFocus={(event) => (event.currentTarget as HTMLInputElement).select()} />
-              <Button kind="secondary" onClick={copyEmail}>
-                Copy
-              </Button>
-            </div>
-          </Label>
+          <swell-input
+            ref={(element: HTMLElement | null) => {
+              emailField.current = element;
+            }}
+            label="Service account email"
+            readonly
+            value={email}
+          >
+            <swell-button slot="end" size="xsmall" variant="secondary" {...click(copyEmail)}>
+              Copy
+            </swell-button>
+          </swell-input>
         )}
       </Step>
-    </div>
+    </Stack>
   );
 
   const connectStep = (
     <Step number={connected ? undefined : 4} title={connected ? 'Connection settings' : 'Connect'} {...states.connect}>
       <div class="gmc-grid">
-        <Label text="Merchant Center account ID">
-          <input class="gmc-input" value={merchantId} inputMode="numeric" onInput={(event) => setMerchantId(value(event))} />
-        </Label>
-        <Label text="Country you sell to">
-          <select class="gmc-input" value={country} onChange={(event) => setCountry((event.currentTarget as unknown as HTMLSelectElement).value)}>
+        <swell-input label="Merchant Center account ID" inputmode="numeric" value={merchantId} oninput={(event) => setMerchantId(event.target.value)} />
+        <Stack gap={8}>
+          <swell-select label="Country you sell to" value={country} onchange={(event) => setCountry(event.target.value)}>
             {COUNTRIES.map(([code, name]) => (
-              <option key={code} value={code}>
+              <swell-select-option key={code} value={code}>
                 {name}
-              </option>
+              </swell-select-option>
             ))}
-          </select>
-        </Label>
-        <Label full text="Product link" hint="Where shoppers land from Google. Use {slug} or {product_id}; {variant_id} opens the variant.">
-          <input class="gmc-input" value={linkTemplate} onInput={(event) => setLinkTemplate(value(event))} />
-        </Label>
+          </swell-select>
+          {changingCountry && (
+            <swell-status type="warning">
+              Your products listed for {countryName(market.country)} will be removed from Google and sent again for {countryName(country)}.
+            </swell-status>
+          )}
+        </Stack>
+        <div class="full">
+          <swell-input
+            label="Product link"
+            hint="Where shoppers land from Google. Use {slug} or {product_id}; {variant_id} opens the variant."
+            value={linkTemplate}
+            oninput={(event) => setLinkTemplate(event.target.value)}
+          />
+        </div>
       </div>
-      <div class="gmc-actions">
-        <Button disabled={!!busy} onClick={requestConnect}>
-          {busy === 'checking' ? 'Checking…' : busy === 'activating' ? 'Starting sync…' : status === 'disconnected' ? 'Connect' : 'Check again'}
-        </Button>
-        {status !== 'disconnected' && (
-          <Button kind="danger-text" disabled={!!busy} onClick={() => setConfirming(true)}>
-            Disconnect
-          </Button>
-        )}
+      {error && <swell-status type="danger">{error}</swell-status>}
+      <div>
+        <swell-button loading={busy !== null} {...click(connect)}>
+          {busy === 'checking'
+            ? 'Checking…'
+            : busy === 'activating'
+              ? 'Starting sync…'
+              : status === 'disconnected'
+                ? 'Connect'
+                : changingCountry
+                  ? 'Change country'
+                  : 'Check again'}
+        </swell-button>
       </div>
     </Step>
   );
 
   const attention = status === 'broken' || (failedCheck && !allOk);
-  const market = view.market;
 
   return (
     <Root>
-      <Card>
-        <Pill tone={attention ? 'bad' : connected ? 'ok' : 'neutral'}>{attention ? 'Needs attention' : connected ? 'Connected' : 'Not connected'}</Pill>
-        {status === 'broken' && (
-          <Notice tone="bad">
-            Google stopped accepting the connection{view.connection.last_error ? `: ${view.connection.last_error}` : ''}. Fix it and press Check again, or add a new key.
-          </Notice>
-        )}
-        {status !== 'broken' && view.connection.last_error && <span style={{ color: 'var(--bad)' }}>{view.connection.last_error}</span>}
-        {connected && (
-          <dl class="gmc-facts">
-            <dt>Account ID</dt>
-            <dd>{view.connection.merchant_id}</dd>
-            <dt>Service account</dt>
-            <dd class="gmc-ellip" title={view.connection.client_email ?? undefined}>
-              {view.connection.client_email}
-            </dd>
-            {market && (
-              <>
-                <dt>Country</dt>
-                <dd>
-                  {countryName(market.country)} ({market.language}, {market.currency})
-                </dd>
-                <dt>Product link</dt>
-                <dd class="gmc-ellip" title={market.link_template}>
-                  {market.link_template}
-                </dd>
-              </>
-            )}
-          </dl>
-        )}
-      </Card>
-
-      {error && <Notice tone="bad">{error}</Notice>}
+      <style>{CSS}</style>
+      <swell-card>
+        <Stack gap={12}>
+          <div>
+            <swell-badge {...badge(attention ? 'bad' : connected ? 'ok' : 'neutral')}>{attention ? 'Needs attention' : connected ? 'Connected' : 'Not connected'}</swell-badge>
+          </div>
+          {status === 'broken' && (
+            <swell-status type="danger">
+              Google stopped accepting the connection{view.connection.last_error ? `: ${view.connection.last_error}` : ''}. Fix it and press Check again, or add a new key.
+            </swell-status>
+          )}
+          {status !== 'broken' && view.connection.last_error && (
+            <swell-status type="danger" appearance="plain">
+              {view.connection.last_error}
+            </swell-status>
+          )}
+          {connected && (
+            <dl class="gmc-facts">
+              <dt>Account ID</dt>
+              <dd>{view.connection.merchant_id}</dd>
+              <dt>Service account</dt>
+              <dd class="gmc-ellip" title={view.connection.client_email ?? undefined}>
+                {view.connection.client_email}
+              </dd>
+              {market && (
+                <>
+                  <dt>Country</dt>
+                  <dd>
+                    {countryName(market.country)} ({market.language}, {market.currency})
+                  </dd>
+                  <dt>Product link</dt>
+                  <dd class="gmc-ellip" title={market.link_template}>
+                    {market.link_template}
+                  </dd>
+                </>
+              )}
+            </dl>
+          )}
+        </Stack>
+      </swell-card>
 
       {connected ? (
         <>
-          <details class="gmc-guide" open={failedCheck}>
-            <summary>Setup guide</summary>
-            {guide}
-          </details>
+          <swell-disclosure toggle open={failedCheck}>
+            <swell-link slot="trigger" appearance="plain">
+              Setup guide
+            </swell-link>
+            <div style={{ paddingTop: 12 }}>{guide}</div>
+          </swell-disclosure>
           {connectStep}
         </>
       ) : (
@@ -325,42 +344,6 @@ export default function GoogleConnect(props: ComponentProps) {
           {guide}
           {connectStep}
         </>
-      )}
-
-      {changingCountry && view.market && (
-        <Modal title="Change the country?" onClose={() => setChangingCountry(false)}>
-          <span>
-            Your products listed for {countryName(view.market.country)} will be removed from Google and sent again for {countryName(country)}.
-          </span>
-          <div class="gmc-actions end">
-            <Button kind="secondary" onClick={() => setChangingCountry(false)}>
-              Cancel
-            </Button>
-            <Button kind="danger" disabled={!!busy} onClick={changeCountry}>
-              Change country
-            </Button>
-          </div>
-        </Modal>
-      )}
-
-      {confirming && (
-        <Modal title="Disconnect Google Merchant Center?" onClose={() => setConfirming(false)}>
-          <span>The app stops sending products and forgets the key.</span>
-          <label style={{ display: 'flex', gap: 8 }}>
-            <input type="checkbox" checked={removeProducts} onChange={(event) => setRemoveProducts((event.currentTarget as HTMLInputElement).checked)} />
-            Also remove the products this store sent to Google
-          </label>
-          <span class="gmc-muted">Google removes them within a few hours. Their statuses stay in Swell until you connect again.</span>
-          {error && <Notice tone="bad">{error}</Notice>}
-          <div class="gmc-actions end">
-            <Button kind="secondary" onClick={() => setConfirming(false)}>
-              Cancel
-            </Button>
-            <Button kind="danger" disabled={!!busy} onClick={disconnect}>
-              Disconnect
-            </Button>
-          </div>
-        </Modal>
       )}
     </Root>
   );

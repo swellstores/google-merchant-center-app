@@ -33,8 +33,8 @@ describe('alarm', () => {
     expect(armWrite({ id: 'a1', wake_at: at(NOW - 60_000) }, NOW, 15_000)).toMatchObject({ data: { wake_at: at(NOW + 15_000) } });
   });
 
-  it('brings a later alarm forward', () => {
-    expect(armWrite({ id: 'a1', wake_at: at(NOW + 600_000) }, NOW, 15_000)).toMatchObject({ data: { wake_at: at(NOW + 15_000) } });
+  it('keeps a later alarm: a back-off or the quota pause holds, and its run takes the change', () => {
+    expect(armWrite({ id: 'a1', wake_at: at(NOW + 600_000) }, NOW, 15_000)).toBeNull();
   });
 
   it('clears and skips a write that changes nothing', async () => {

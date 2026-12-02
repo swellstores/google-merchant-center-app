@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_ANSWER_BYTES, previewContext, productStatusView, resendProduct } from '../../../functions/lib/admin/product-status';
+import { previewContext, productStatusView, resendProduct } from '../../../functions/lib/admin/product-status';
 import type { GoogleProductStatus } from '../../../functions/lib/status/product-status';
 import { APP_ID, fixedClock, NOW, testContext } from '../../helpers/context';
 import { batchesOf, createFakeSwell } from '../../helpers/fake-swell';
@@ -147,29 +147,6 @@ describe('productStatusView', () => {
     expect(google.batches()).toBe(1);
   });
 
-  it('a hundred offers with long issues stay under 75,000 bytes', async () => {
-    const long = (code: string): GoogleProductStatus => ({
-      destinationStatuses: [{ approvedCountries: [], disapprovedCountries: ['US'] }],
-      itemLevelIssues: [0, 1, 2].map((n) => ({
-        code: `${code}_${n}`,
-        severity: 'DISAPPROVED',
-        description: 'd'.repeat(400),
-        detail: 'x'.repeat(2000),
-        documentation: 'https://support.google.com/merchants/answer/1',
-        applicableCountries: ['US'],
-      })),
-    });
-    const statuses = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [offerOf(i), long(`c${i}`)]));
-    const { ctx } = setup({ offers: 100, google: { statuses } });
-    const view = await productStatusView(ctx, PID, true);
-    const bytes = new TextEncoder().encode(JSON.stringify(view)).length;
-    expect(bytes).toBeLessThan(75_000);
-    expect(bytes).toBeLessThanOrEqual(MAX_ANSWER_BYTES);
-    expect(view.live!.offers.length + view.live!.more).toBe(100);
-    expect(view.live!.offers.length).toBeGreaterThan(0);
-    expect(view.live!.offers[0].issues[0].detail).toBeUndefined();
-  });
-
   it('keeps the details when the answer is small', async () => {
     const { ctx } = setup({ offers: 1, google: { statuses: { [offerOf(0)]: disapproved('a', { detail: 'keep me' }) } } });
     expect((await productStatusView(ctx, PID, true)).live!.offers[0].issues[0].detail).toBe('keep me');
@@ -179,14 +156,14 @@ describe('productStatusView', () => {
 describe('resendProduct', () => {
   it('queues a full update and arms the alarm', async () => {
     const { ctx, collections, swell } = setup();
-    expect(await resendProduct(ctx, PID)).toEqual({ queued: true });
+    await resendProduct(ctx, PID);
     expect(collections['/queue-items']).toMatchObject([{ product_id: PID, kind: 'full' }]);
     expect((await loadAlarm(swell)).wake_at).not.toBeNull();
   });
 
-  it('queues nothing while disconnected', async () => {
+  it('queues nothing and says so while disconnected', async () => {
     const { ctx, collections } = setup({ connection: null });
-    expect(await resendProduct(ctx, PID)).toEqual({ queued: true });
+    await expect(resendProduct(ctx, PID)).rejects.toMatchObject({ code: 'not_connected', status: 409 });
     expect(collections['/queue-items']).toEqual([]);
   });
 });
